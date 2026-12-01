@@ -39,7 +39,7 @@
 // monster (monster.js), the HUD and audio, and writes TARGETS for the lights and
 // the camera (game.light, game.cam) that run/index.js renders each frame.
 import { Vector3 } from 'three'
-import { DIFFICULTY, ENDLESS, GEAR, PARTY, TRAIN, TUTORIAL, WAGON } from '../config.js'
+import { DIFFICULTY, ENDLESS, GEAR, PARTY, PLAYER_DIMS, TRAIN, TUTORIAL, WAGON } from '../config.js'
 import * as audio from '../audio.js'
 import * as store from '../store.js'
 import { BY_ID, pickAnomalies } from './anomalies.js'
@@ -893,7 +893,9 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
           light.flicker = 0.35
           audio.boneCrack(doorPos, 0.4)
         }
-        if (lz < -L / 2 + 0.75 && Math.abs(lx) < 0.6) setPhase('transit')
+        // The end wall stops the capsule at its radius (+ controller skin) from the door, so the
+        // trigger sits a little beyond that or it could never fire.
+        if (lz < -L / 2 + PLAYER_DIMS.radius + 0.3 && Math.abs(lx) < 0.6) setPhase('transit')
         break
       }
       case 'transit': {

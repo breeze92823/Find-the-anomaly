@@ -15,6 +15,7 @@ import { label } from './propkit.js'
 import { buildDefaultCharacter, loadBaseCharacter } from './avatar/character.js'
 import { applyProportions, attachEquippedAccessories } from './avatar/loader.js'
 import { disposeAnimator, makeAnimator } from './avatar/animator.js'
+import { EmotePlayer, emoteById, loadEmotes } from './avatar/emotes.js'
 
 // The look sent to the others: equipped cosmetics, skin texture, body proportions (one JSON string).
 function myLook() {
@@ -40,10 +41,27 @@ export function createRemotes({ lobbyScene, runScene, player, run }) {
 
   setJoinExtras(() => ({ avatar: myLook(), pose: pose() }))
   onRoom((r) => {
+    if (r && r !== room) r.onMessage('emote', (m) => playRemoteEmote(m?.from, m?.id))
     room = r
+    reported.clear()
+    if (r) r._joinedAt = performance.now()
     lastLook = myLook()
     if (!r) for (const sid of [...others.keys()]) drop(sid)
   })
+
+  // A Boxity emote another player picked (relayed by the server): the catalogue clip plays on their rig.
+  async function playRemoteEmote(sid, id) {
+    try {
+      if (typeof id !== 'string' || !sid) return
+      if (!emoteById(id)) await loadEmotes(bloxity.apiUrl())
+      const e = emoteById(id)
+      const r = others.get(sid)
+      if (!e || !r || !r.emotes.play(id)) return
+      r.emoteUntil = performance.now() + (e.clip?.loop ? 4000 : Math.max(1, Math.min(6, e.clip?.len ?? 2)) * 1000)
+    } catch {
+      // Cosmetic.
+    }
+  }
 
   // --- Sending -----------------------------------------------------------------------
   function pose() {
@@ -77,7 +95,7 @@ export function createRemotes({ lobbyScene, runScene, player, run }) {
   // --- Drawing -----------------------------------------------------------------------
   function make(sid, p) {
     const group = new Group()
-    const r = { sid, group, avatar: null, animator: null, tag: null, name: '', look: null, gen: 0, real: false, pos: new Vector3(p.x, p.y, p.z), yaw: p.yaw, fresh: true }
+    const r = { sid, group, avatar: null, animator: null, tag: null, name: '', look: null, gen: 0, real: false, pos: new Vector3(p.x, p.y, p.z), yaw: p.yaw, fresh: true, emotes: new EmotePlayer(), emoteUntil: 0, bubble: null }
     setAvatar(r, buildDefaultCharacter())
     others.set(sid, r)
     return r
@@ -88,6 +106,7 @@ export function createRemotes({ lobbyScene, runScene, player, run }) {
     r.avatar = avatar
     r.group.add(avatar)
     r.animator = makeAnimator(avatar)
+    r.emotes.bind(avatar)
   }
   function setTag(r, name) {
     if (r.name === name) return
@@ -138,10 +157,13 @@ export function createRemotes({ lobbyScene, runScene, player, run }) {
     if (r.real) realLooks--
     r.group.parent?.remove(r.group)
     disposeAnimator(r.animator)
+    r.emotes.stop(true)
+    r.bubble?.remove?.()
     others.delete(sid)
   }
 
   const seen = new Set()
+  const reported = new Set() // sids already announced to Boxity
   let focused = '' // sid the spectating camera rides behind this frame: its name tag would fill the view
   function update(dt) {
     if (!room?.state?.players) return
@@ -149,6 +171,13 @@ export function createRemotes({ lobbyScene, runScene, player, run }) {
     const onRun = run.active
     const myWagon = onRun ? run.wagonIndex : -1
     seen.clear()
+    // Friend toasts cover everyone in the room, not just who is drawn this frame.
+    const early = performance.now() - (room._joinedAt ??= performance.now()) < 3000
+    room.state.players.forEach((p, sid) => {
+      if (sid === room.sessionId || reported.has(sid) || !p.username) return
+      reported.add(sid)
+      bloxity.reportPlayer(p.username, early)
+    })
     room.state.players.forEach((p, sid) => {
       if (sid === room.sessionId || p.away) return // away = dropped, may still reconnect
       // On a run: teammates on this wagon who are still hunting (out = spectating, not in the car).
@@ -183,6 +212,8 @@ export function createRemotes({ lobbyScene, runScene, player, run }) {
       r.group.position.copy(r.pos)
       r.group.rotation.y = r.yaw
       r.animator?.update(dt, { grounded: !p.air, speed: p.speed, verticalVelocity: p.air ? 1 : 0, turn: 0 })
+      if (r.emotes.isPlaying() && (p.speed > 0.5 || performance.now() > r.emoteUntil)) r.emotes.stop()
+      r.emotes.update(dt)
     })
     for (const sid of others.keys()) if (!seen.has(sid)) drop(sid)
     focused = ''
@@ -199,6 +230,14 @@ export function createRemotes({ lobbyScene, runScene, player, run }) {
       focused = sid
       const r = others.get(sid)
       return r && r.group.parent ? { pos: r.pos, yaw: r.yaw } : null
+    },
+    // A chat bubble over the player with this display name (Boxity's chat carries names, not session ids).
+    bubble(username, text) {
+      for (const r of others.values()) {
+        if (r.name !== username) continue
+        r.bubble?.remove?.()
+        r.bubble = bloxity.attachBubble(r.group, text, { height: 8 })
+      }
     },
     // Number of others drawn right now.
     get count() {

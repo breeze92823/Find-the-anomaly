@@ -371,7 +371,7 @@ export const PROGRESSION = {
 // --- Economy (store.js, hud.js). Everything is bought with Coins: never premium currency.
 export const ECONOMY = {
   startCoins: 0, // new players start with nothing: the first wagons and first-clear bonuses pay for the first buys
-  freeChest: { coins: 120, cooldown: 4 * 3600 }, // s between free chest claims
+  freeChest: { coins: 120, cooldown: 4 * 3600 }, // s between free chest claims (a rewarded ad skips the wait or doubles it, see AD_REWARD)
   starterPack: { price: 900, coins: 0, items: ['lantern', 'gold-ticket'], title: 'Starter Pack' },
   conductorBundle: { price: 2500, items: ['conductor-hat', 'conductor-coat', 'whistle'], title: 'Conductor Bundle' },
   // Gear (flashlight, camera, clover) works on the ride just by being owned (GEAR below for
@@ -406,7 +406,9 @@ export const AUDIO = {
   storageKey: 'fta.audio',
   maxVoices: 10, // one-shots sounding at once; the quietest new ones are skipped beyond this
   ambience: 0.22, // station room tone
-  ride: 0.55, // the wagon: rolling stock, clacks, wind, riders, the revolver
+  ride: 0.55, // the wagon: riders, the revolver, impacts
+  train: 0.06, // train noise (x ride): rumble, roar, rail clacks, rattles, squeals; barely audible
+  lobbyTrain: 0.12, // distant train passes behind the lobby platform wall
   music: 0.34, // the run's dark score (drone, pads, broken music box, tension strings)
   scare: 0.9, // screeches, stingers, the monster
   footstep: 0.32,
@@ -659,3 +661,23 @@ export const TRAIN = {
     lostTeam: ['Bad Ending', 'The train took everyone.'],
   },
 }
+
+// --- Bloxity platform features (src/bloxity.js) ----------------------------------------------
+// Leaderboards: declared once with Legion.SDK.leaderboard.define(); the SERVER submits the scores
+// from state it owns (backend src/boxity/boards.ts). Keep the two lists identical.
+export const BOARDS = [
+  { id: 'wins', label: 'Wins', order: 'desc', mode: 'best', format: 'number', reset: 'none' },
+  { id: 'wagon', label: 'Best wagon', order: 'desc', mode: 'best', format: 'number', reset: 'none' },
+  { id: 'found', label: 'Anomalies found', order: 'desc', mode: 'best', format: 'number', reset: 'none' },
+  { id: 'coins', label: 'Coins earned', order: 'desc', mode: 'best', format: 'compact', reset: 'weekly' },
+]
+// Screen ads: the screens the game has (declared once). Gameplay banners stay off (no `show`): the
+// hunt needs the whole view. Panels keep the right edge.
+export const AD_SCREENS = {
+  panel: { slots: [{ position: 'middle-right', sizes: ['160x600', '300x250'] }] },
+  lobby: {},
+  gameplay: {},
+}
+// Rewarded ad at the Free Chest (Coins only, never a premium currency): watch one to open the
+// chest before its cooldown ends, or to double a chest that is ready.
+export const AD_REWARD = { placement: 'free-chest' }

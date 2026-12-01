@@ -177,11 +177,13 @@ export function chestWait() {
   const ms = save.chestAt + ECONOMY.freeChest.cooldown * 1000 - now()
   return Math.max(0, Math.ceil(ms / 1000))
 }
-export function claimChest() {
-  if (chestWait() > 0) return 0
+// opts.early: a watched ad opens the chest before its cooldown ends; opts.double: a watched ad pays it twice.
+export function claimChest({ early = false, double = false } = {}) {
+  if (chestWait() > 0 && !early) return 0
   save.chestAt = now()
-  addCoins(ECONOMY.freeChest.coins)
-  return ECONOMY.freeChest.coins
+  const coins = ECONOMY.freeChest.coins * (double ? 2 : 1)
+  addCoins(coins)
+  return coins
 }
 
 // Quests + stats.

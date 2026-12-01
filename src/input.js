@@ -61,8 +61,17 @@ export function setTouchSprint(on) {
 
 export function install(showMenu, canvasEl) {
   canvas = canvasEl
+  let wasLocked = false
+  let scripted = false // the game itself released the lock (opened a panel): not an Esc press
+  const exit = document.exitPointerLock?.bind(document)
+  if (exit) document.exitPointerLock = () => ((scripted = true), exit())
   document.addEventListener('pointerlockchange', () => {
     if (isLocked()) orbiting = false
+    // Esc while pointer-locked only releases the lock (no keydown reaches the page), so open the
+    // portal menu from the release.
+    if (wasLocked && !isLocked() && !scripted && !document.hidden) showMenu()
+    if (!isLocked()) scripted = false
+    wasLocked = isLocked()
   })
   window.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement) return

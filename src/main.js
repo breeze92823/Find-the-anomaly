@@ -1,11 +1,11 @@
 import { ACESFilmicToneMapping, Clock, Group, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, WebGLRenderer } from 'three'
-import { CAMERA, ECONOMY, graphicsPreset, PHYSICS, RENDER, SPAWN, SPAWN_FACING } from './config.js'
+import { AD_REWARD, CAMERA, ECONOMY, graphicsPreset, PHYSICS, RENDER, SPAWN, SPAWN_FACING } from './config.js'
 import * as bloxity from './bloxity.js'
 import { install as installInput, onKey } from './input.js'
 import { installTouch } from './touch.js'
 import { createPlayerBody, interpolate as interpolatePlayer, player, resetPlayer, respawn } from './player.js'
 import { setCameraSensitivity, setLook, syncYawToPlayer, update as updateCamera } from './camera.js'
-import { onModeChanged, toggleMode } from './modes.js'
+import { getMode, onModeChanged, toggleMode } from './modes.js'
 import { createRun } from './run/index.js'
 import { bodyCount, initPhysics, stepPhysics } from './physics.js'
 import { createLobby } from './lobby/index.js'
@@ -22,6 +22,7 @@ import { setNeonBloom } from './propkit.js'
 import { buildDefaultCharacter, loadBaseCharacter } from './avatar/character.js'
 import { applyProportions, attachEquippedAccessories } from './avatar/loader.js'
 import { disposeAnimator, makeAnimator } from './avatar/animator.js'
+import { EmotePlayer, loadEmotes } from './avatar/emotes.js'
 
 // Boot order: Bloxity SDK -> renderer -> Rapier (async wasm) -> ground + sky + lighting,
 // player body -> avatar (async, swaps in when ready) -> loop. The SDK is optional at every step.
@@ -85,7 +86,33 @@ await initPhysics()
 audio.install()
 createPlayerBody()
 syncYawToPlayer()
-const hud = createHud({ onOpenChange: (open) => open && document.pointerLockElement && document.exitPointerLock() })
+// Rewarded ad at the Free Chest: the ad plays, then the SERVER checks Boxity's reward token and
+// answers adResult; the bonus is only granted on its yes (backend WorldRoom adReward).
+async function showChestAd(kind) {
+  const ad = await bloxity.showRewardedAd(AD_REWARD.placement)
+  const room = net.room
+  if (ad.status !== 'completed' || !ad.rewardToken || !room) return false
+  const nonce = Math.random().toString(36).slice(2, 12)
+  return new Promise((resolve) => {
+    let off = () => {}
+    const done = (ok) => {
+      clearTimeout(timer)
+      off()
+      resolve(ok)
+    }
+    const timer = setTimeout(() => done(false), 10000)
+    off = room.onMessage('adResult', (m) => m?.nonce === nonce && done(!!m.ok)) ?? off
+    netSend('adReward', { placement: AD_REWARD.placement, kind, token: ad.rewardToken, nonce })
+  })
+}
+const hud = createHud({
+  ads: { available: () => bloxity.adsAvailable(), show: showChestAd },
+  onOpenChange: (open) => {
+    if (open && document.pointerLockElement) document.exitPointerLock()
+    if (open) bloxity.adScreen('panel') // Boxity puts its banner at the panel's right edge
+    else bloxity.hideAdScreen()
+  },
+})
 const teleportTo = (x, y, z, facing = player.facing) => {
   resetPlayer({ x, y, z }, facing)
   syncYawToPlayer()
@@ -195,6 +222,7 @@ const playerGroup = new Group()
 scene.add(playerGroup)
 let avatar = null
 let animator = null
+const emotePlayer = new EmotePlayer() // Boxity emotes, played over the rig after the animator
 let generation = 0
 let avatarReady = false
 
@@ -204,6 +232,7 @@ function setAvatar(next) {
   avatar = next
   playerGroup.add(avatar)
   animator = makeAnimator(avatar)
+  emotePlayer.bind(avatar) // still in its bind pose: remembers each bone's rest rotation
 }
 
 setAvatar(buildDefaultCharacter()) // visible immediately; replaced once the rig loads
@@ -236,6 +265,56 @@ bloxity.onAvatarChanged(loadAvatar)
 bloxity.onProportionsChanged(() => applyProportions(avatar, bloxity.getProportions()))
 bloxity.onRespawnRequest(() => respawnHere())
 
+// --- Boxity platform features: emotes, chat bubbles, ads, badges ------------------------------
+// Emotes: Boxity draws the picker and sends the catalogue id; the clip plays on the player's rig
+// (third person only: first person switches over while it plays) and is relayed to the others.
+const emotesReady = bloxity.sdk() ? loadEmotes(bloxity.apiUrl()) : Promise.resolve()
+let emoteRestoreMode = null
+async function playEmote(id) {
+  try {
+    await emotesReady
+    if (run.active) return // nobody sees you in the hunt
+    if (!emotePlayer.play(id)) return // unknown id: ignored quietly
+    if (getMode() === 'player') {
+      emoteRestoreMode = 'player'
+      toggleMode()
+    }
+    netSend('emote', { id })
+  } catch {
+    // Cosmetic: never break a frame.
+  }
+}
+function stopEmote() {
+  emotePlayer.stop()
+  if (emoteRestoreMode) {
+    if (getMode() === 'character') toggleMode()
+    emoteRestoreMode = null
+  }
+}
+bloxity.onEmote(playEmote)
+
+// Chat bubbles: Boxity draws the chat UI; each message goes over its sender's head.
+bloxity.onChat((m) => {
+  try {
+    if (!m || m.isGif) return
+    const text = bloxity.bubbleText(m)
+    if (!text) return
+    if (m.isLocalPlayer) {
+      if (getMode() !== 'player') bloxity.attachBubble(playerGroup, text, { height: 8 }) // no head to speak over in first person
+    } else remotes?.bubble(m.username, text)
+  } catch {
+    // Cosmetic.
+  }
+})
+
+// Ads: Boxity runs every ad itself. During a break the game freezes and goes silent.
+let adPaused = false
+bloxity.onAdBreak((on) => {
+  adPaused = on
+  audio.duckForAd(on)
+})
+bloxity.onBadgeEarned((b) => hud.toast(`Badge earned: ${b?.name ?? 'new badge'}!`))
+
 // --- Modes + keys --------------------------------------------------------------
 onModeChanged((mode) => {
   playerGroup.visible = mode !== 'player' // first person: you are the camera
@@ -258,7 +337,7 @@ let shownLoading = true
 let readySince = 0
 
 renderer.setAnimationLoop(() => {
-  const dt = Math.min(clock.getDelta(), 0.1) // clamp huge frames (tab switch, breakpoint)
+  const dt = adPaused ? (clock.getDelta(), 0) : Math.min(clock.getDelta(), 0.1) // clamp huge frames (tab switch, breakpoint); frozen during an ad break
 
   stepPhysics(dt) // runs the player controller + world at the fixed rate, interpolates bodies
   interpolatePlayer()
@@ -266,12 +345,14 @@ renderer.setAnimationLoop(() => {
   const p = player.renderPosition
   playerGroup.position.set(p.x, p.y, p.z)
   playerGroup.rotation.y = player.facing
+  if (emotePlayer.isPlaying() && Math.hypot(player.velocity.x, player.velocity.z) > 0.5) stopEmote() // moving cancels it
   animator?.update(dt, {
     grounded: player.grounded,
     speed: Math.hypot(player.velocity.x, player.velocity.z),
     verticalVelocity: player.velocity.y,
     turn: 0,
   })
+  emotePlayer.update(dt)
 
   updateCamera(camera, dt)
   if (run.active) run.update(dt)

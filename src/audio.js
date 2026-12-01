@@ -68,7 +68,7 @@ function start() {
   comp.attack.value = 0.01
   comp.release.value = 0.25
   const limiter = ctx.createDynamicsCompressor()
-  limiter.threshold.value = -3
+  limiter.threshold.value = -6
   limiter.knee.value = 0
   limiter.ratio.value = 20
   limiter.attack.value = 0.002
@@ -80,8 +80,15 @@ function start() {
   masterLP = lp
   master = ctx.createGain()
   master.gain.value = muted ? 0 : AUDIO.volume
-  lp.connect(comp).connect(limiter).connect(master).connect(ctx.destination)
-  for (const [name, level] of [['ui', AUDIO.ui], ['sfx', AUDIO.sfx], ['amb', AUDIO.ambience], ['step', AUDIO.footstep], ['ride', AUDIO.ride], ['music', AUDIO.music], ['scare', AUDIO.scare]]) {
+  // Soft clipper last: when many sounds stack, peaks round off instead of
+  // hard-clipping into crackle.
+  const clip = ctx.createWaveShaper()
+  const curve = new Float32Array(2048)
+  for (let i = 0; i < curve.length; i++) curve[i] = Math.tanh((i / (curve.length - 1)) * 2 - 1) / Math.tanh(1)
+  clip.curve = curve
+  clip.oversample = '4x'
+  lp.connect(comp).connect(limiter).connect(master).connect(clip).connect(ctx.destination)
+  for (const [name, level] of [['ui', AUDIO.ui], ['sfx', AUDIO.sfx], ['amb', AUDIO.ambience], ['step', AUDIO.footstep], ['ride', AUDIO.ride], ['train', AUDIO.ride * AUDIO.train], ['music', AUDIO.music], ['scare', AUDIO.scare]]) {
     bus[name] = ctx.createGain()
     bus[name].gain.value = level
     bus[name].connect(lp)
@@ -133,6 +140,11 @@ export function install() {
   })
 }
 
+let ducked = false // an ad break is playing: silent without touching the player's own mute setting
+export function duckForAd(on) {
+  ducked = on
+  if (master) master.gain.setTargetAtTime(muted || ducked ? 0 : AUDIO.volume, ctx.currentTime, 0.05)
+}
 export const isMuted = () => muted
 export function toggleMuted() {
   muted = !muted
@@ -141,7 +153,7 @@ export function toggleMuted() {
   } catch {
     // Ignore.
   }
-  if (master) master.gain.setTargetAtTime(muted ? 0 : AUDIO.volume, ctx.currentTime, 0.08)
+  if (master) master.gain.setTargetAtTime(muted || ducked ? 0 : AUDIO.volume, ctx.currentTime, 0.08)
   return muted
 }
 
@@ -262,7 +274,7 @@ export function distantTrain() {
     f.frequency.linearRampToValueAtTime(140, t + 9.5)
     const g = ctx.createGain()
     g.gain.setValueAtTime(0.0001, t)
-    g.gain.linearRampToValueAtTime(1.3, t + 4.5)
+    g.gain.linearRampToValueAtTime(1.3 * AUDIO.lobbyTrain, t + 4.5)
     g.gain.linearRampToValueAtTime(0.0001, t + 10)
     s.connect(f).connect(g)
     if (p) {
@@ -276,7 +288,7 @@ export function distantTrain() {
     for (let i = 0; i < 22; i++) {
       const at = t + 1.2 + i * 0.36 + (i % 2) * 0.09
       const near = 1 - Math.abs(at - t - 5) / 5
-      burst(out, at, { kind: 'brown', type: 'lowpass', freq: 380, q: 0.8, peak: 0.35 * near * near, decay: 0.09 })
+      burst(out, at, { kind: 'brown', type: 'lowpass', freq: 380, q: 0.8, peak: 0.35 * AUDIO.lobbyTrain * near * near, decay: 0.09 })
     }
   })
 }
@@ -409,27 +421,17 @@ export function exitRide() {
   if (!ctx) return
   if (lobbyAmb) lobbyAmb.gain.setTargetAtTime(1, ctx.currentTime, 1.2)
   if (!ride) return
-  const r = ride
+  retire(ride, 0.4, 2500, 'ride')
   ride = null
-  r.out.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.4)
-  setTimeout(() => {
-    for (const n of r.stop) {
-      try {
-        n.stop()
-      } catch {
-        // Already stopped.
-      }
-    }
-    r.out.disconnect()
-  }, 2500)
 }
 
 function startRide() {
   if (ride || !ctx) return
+  clearFading('ride')
   const out = ctx.createGain()
   out.gain.value = 0.0001
   out.gain.setTargetAtTime(1, ctx.currentTime, 0.8)
-  out.connect(bus.ride)
+  out.connect(bus.train)
   const stop = []
   const src = (kind) => {
     const s = ctx.createBufferSource()
@@ -532,9 +534,9 @@ export function setListener(camera) {
 }
 
 // A 3D source feeding `out`; returns the node to connect sources to.
-function at(out, p, ref = 1.2) {
+function at(out, p, ref = 1.2, model = 'HRTF') {
   const pn = ctx.createPanner()
-  pn.panningModel = 'HRTF'
+  pn.panningModel = model
   pn.distanceModel = 'inverse'
   pn.refDistance = ref
   pn.rolloffFactor = 1
@@ -560,27 +562,34 @@ const rideOk = () => ctx && !muted && ctx.state === 'running' && ride
 
 // Rail joint: each axle of both bogies strikes it in turn: "ta-tak ... ta-tak".
 // front/rear: world positions under the two bogies; gap = metres between them; v = speed.
+let joints = 0
 export function railJoint(front, rear, gap, v, strength = 1) {
   if (!rideOk()) return
   const t0 = ctx.currentTime + 0.01
   const axle = 2.4 / v
   const hits = [[front, 0], [front, axle], [rear, gap / v], [rear, gap / v + axle]]
+  if (joints >= 2) return
+  joints++
   const out = ctx.createGain()
   out.connect(ride.out)
+  const nodes = new Map([[front, at(out, front, 2.2, 'equalpower')], [rear, at(out, rear, 2.2, 'equalpower')]])
   for (const [p, dt] of hits) {
     const k = strength * (0.85 + Math.random() * 0.3)
-    const node = at(out, p, 2.2)
+    const node = nodes.get(p)
     burst(node, t0 + dt, { kind: 'brown', type: 'lowpass', freq: 260, q: 0.9, peak: 1.5 * k, attack: 0.002, decay: 0.12 })
     burst(node, t0 + dt, { kind: 'white', type: 'bandpass', freq: 1500 + Math.random() * 600, q: 5, peak: 0.07 * k, attack: 0.001, decay: 0.05 })
     burst(node, t0 + dt + 0.012, { kind: 'pink', type: 'bandpass', freq: 520, q: 2, peak: 0.25 * k, decay: 0.08 })
   }
-  setTimeout(() => out.disconnect(), (gap / v + 1.5) * 1000)
+  setTimeout(() => {
+    joints--
+    out.disconnect()
+  }, (gap / v + 1.5) * 1000)
 }
 
 // Window / panel rattle near a position.
 export function rattle(p) {
   if (!rideOk()) return
-  voice('rattle', 0.6, 0.8, 'ride', (t, out) => {
+  voice('rattle', 0.6, 0.8, 'train', (t, out) => {
     const node = at(out, p)
     const s = ctx.createBufferSource()
     s.buffer = noise.white
@@ -606,7 +615,7 @@ export function rattle(p) {
 // Metal body creak / groan as the car flexes.
 export function creak(p) {
   if (!rideOk()) return
-  voice('creak', 2, 1.4, 'ride', (t, out) => {
+  voice('creak', 2, 1.4, 'train', (t, out) => {
     const node = at(out, p)
     const f0 = 140 + Math.random() * 120
     burst(node, t, { kind: 'brown', type: 'bandpass', freq: f0 * 2, sweep: 0.7, q: 7, peak: 0.6, attack: 0.08, decay: 0.7 })
@@ -617,7 +626,7 @@ export function creak(p) {
 // Wheel flange squeal on a curve: thin, wavering, below the floor.
 export function squeal(p, seconds = 3) {
   if (!rideOk()) return
-  voice('squeal', 10, seconds + 0.5, 'ride', (t, out) => {
+  voice('squeal', 10, seconds + 0.5, 'train', (t, out) => {
     const node = at(out, p, 3)
     for (const [f, a] of [[2350, 0.016], [3120, 0.009], [4700, 0.004]]) {
       const o = ctx.createOscillator()
@@ -644,7 +653,7 @@ export function squeal(p, seconds = 3) {
 // Pressure whoosh as a tunnel lamp / niche flicks past a side of the car.
 export function whoosh(p) {
   if (!rideOk()) return
-  voice('whoosh', 0.4, 0.8, 'ride', (t, out) => {
+  voice('whoosh', 0.4, 0.8, 'train', (t, out) => {
     burst(at(out, p, 2), t, { kind: 'pink', type: 'bandpass', freq: 500, sweep: 2.2, q: 0.8, peak: 0.12, attack: 0.15, decay: 0.45 })
   })
 }
@@ -652,7 +661,7 @@ export function whoosh(p) {
 // Third-rail arc outside: an electric crackle and a buzz.
 export function sparks(p) {
   if (!rideOk()) return
-  voice('sparks', 1.2, 1, 'ride', (t, out) => {
+  voice('sparks', 1.2, 1, 'train', (t, out) => {
     const node = at(out, p, 2)
     for (let i = 0; i < 16; i++) burst(node, t + Math.random() * 0.35, { kind: 'white', type: 'highpass', freq: 2500, q: 0.7, peak: 0.12 + Math.random() * 0.15, attack: 0.001, decay: 0.015 })
     tone(node, t, 100, { type: 'sawtooth', peak: 0.05, attack: 0.01, decay: 0.35 })
@@ -867,23 +876,48 @@ export function musicStart() {
 export function musicStop() {
   wantMusic = false
   if (!music) return
-  const m = music
+  retire(music, 0.6, 3500)
   music = null
-  m.out.gain.cancelScheduledValues(ctx.currentTime)
-  m.out.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.6)
-  setTimeout(() => {
-    for (const n of m.stop) {
-      try {
-        n.stop()
-      } catch {
-        // Already stopped.
-      }
+}
+
+// Fades a continuous layer ({ out, stop }) out and frees it. Only one fading copy
+// per kind is kept: a newer one cuts the older at once, so restarts never stack.
+const fading = new Map()
+function retire(layer, tc, ms, kind = layer === ride ? 'ride' : 'music') {
+  const old = fading.get(kind)
+  if (old) kill(old)
+  fading.set(kind, layer)
+  layer.out.gain.cancelScheduledValues(ctx.currentTime)
+  layer.out.gain.setTargetAtTime(0.0001, ctx.currentTime, tc)
+  layer.timer = setTimeout(() => {
+    kill(layer)
+    if (fading.get(kind) === layer) fading.delete(kind)
+  }, ms)
+}
+function kill(layer) {
+  clearTimeout(layer.timer)
+  for (const n of layer.stop) {
+    try {
+      n.stop()
+    } catch {
+      // Already stopped.
     }
-    m.out.disconnect()
-  }, 3500)
+  }
+  layer.out.disconnect()
+}
+// A new layer starting: the faded-out copy of the same kind goes quickly.
+function clearFading(kind) {
+  const old = fading.get(kind)
+  if (!old) return
+  fading.delete(kind)
+  old.out.gain.cancelScheduledValues(ctx.currentTime)
+  old.out.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.05)
+  clearTimeout(old.timer)
+  old.timer = setTimeout(() => kill(old), 300)
 }
 function startMusic() {
   if (music || !ctx) return
+  clearFading('music')
   const out = gainNode(0.0001)
   out.gain.setTargetAtTime(1, ctx.currentTime, 2.5)
   out.connect(bus.music)
@@ -1000,12 +1034,14 @@ export function musicCut(seconds = 2.5) {
 }
 
 // Pull the ride noise down under a scare, then let it back.
-function duck(level, seconds) {
+function duckRide(level, seconds) {
   if (!bus.ride) return
   const t = ctx.currentTime
-  bus.ride.gain.cancelScheduledValues(t)
-  bus.ride.gain.setTargetAtTime(AUDIO.ride * level, t, 0.04)
-  bus.ride.gain.setTargetAtTime(AUDIO.ride, t + seconds, 1.2)
+  for (const [b, full] of [[bus.ride, AUDIO.ride], [bus.train, AUDIO.ride * AUDIO.train]]) {
+    b.gain.cancelScheduledValues(t)
+    b.gain.setTargetAtTime(full * level, t, 0.04)
+    b.gain.setTargetAtTime(full, t + seconds, 1.2)
+  }
 }
 
 // The world goes dull and distant (ringing ears), then comes back.
@@ -1051,7 +1087,7 @@ export function neckSnap(p) {
 // driven into soft clipping. p = world position (null = in your face).
 export function shriek(p, seconds = 1.6, big = false) {
   if (!scareOk()) return
-  duck(big ? 0.15 : 0.4, seconds + 0.3)
+  duckRide(big ? 0.15 : 0.4, seconds + 0.3)
   voice(big ? 'shriek-big' : 'shriek', 0.5, seconds + 1, 'scare', (t, out) => {
     const node = p ? at(out, p, 2.2) : out
     verb(node, 0.6)
@@ -1181,7 +1217,7 @@ export function relay(on) {
 export function heartLoss() {
   if (!scareOk()) return
   muffle(2.4, 600)
-  duck(0.2, 2)
+  duckRide(0.2, 2)
   voice('heart-loss', 0.5, 3.2, 'scare', (t, out) => {
     tone(out, t, 62, { type: 'sine', peak: 1.3, attack: 0.003, decay: 0.7, glide: 0.5 })
     burst(out, t, { kind: 'brown', type: 'lowpass', freq: 300, q: 0.8, peak: 1.2, attack: 0.002, decay: 0.35 })

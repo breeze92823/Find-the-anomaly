@@ -43,7 +43,7 @@ const itemById = (id) =>
   Object.values(PROGRESSION.steps).find((st) => st.reward.id === id)?.reward ||
   { 'conductor-hat': { name: 'Conductor Hat', icon: '🎩' }, 'conductor-coat': { name: 'Conductor Coat', icon: '🧥' }, whistle: { name: 'Whistle', icon: '📯' } }[id] || { name: id, icon: '❔' }
 
-export function createHud({ onOpenChange } = {}) {
+export function createHud({ onOpenChange, ads } = {}) {
   const root = el('div', 'hud')
   document.body.appendChild(root)
 
@@ -427,6 +427,7 @@ export function createHud({ onOpenChange } = {}) {
       const s = wait % 60
       box.appendChild(el('div', 'hud-big', `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`))
       box.appendChild(button('Come back later', 'grey', () => {}, true))
+      if (ads?.available()) box.appendChild(adButton('📺 Watch an ad: open now', { early: true }))
       clearTimeout(chestTimer)
       chestTimer = setTimeout(() => current && (current === 'chest' || current === 'coins') && render(current), 1000)
     } else {
@@ -442,8 +443,29 @@ export function createHud({ onOpenChange } = {}) {
           }
         }),
       )
+      if (ads?.available()) box.appendChild(adButton(`📺 Watch an ad: x2 (+${ECONOMY.freeChest.coins * 2})`, { double: true }))
     }
     b.appendChild(box)
+  }
+  // The chest's rewarded-ad button: the reward is only paid once the ad was really watched.
+  let adBusy = false
+  function adButton(label, claim) {
+    return button(label, 'green', async () => {
+      if (adBusy) return
+      adBusy = true
+      try {
+        if (!(await ads.show(claim.early ? 'early' : 'double'))) return toast('No reward: the ad was not finished', true)
+        const got = store.claimChest(claim)
+        if (!got) return
+        audio.chest()
+        setTimeout(() => audio.coins(5), 350)
+        toast(`+${got} Coins`)
+        api.onChestClaim?.()
+      } finally {
+        adBusy = false
+        if (current === 'chest') render(current)
+      }
+    })
   }
 
   function toast(text, bad = false) {
