@@ -73,7 +73,6 @@ postfx = createPostFx(renderer, scene, camera)
 postfx.configure(preset)
 const quality = createAdaptiveQuality({ renderer, postfx, setNeonBloom })
 const lightCuller = createLightCuller()
-
 function resize() {
   renderer.setSize(window.innerWidth, window.innerHeight)
   postfx.setSize(window.innerWidth, window.innerHeight)
