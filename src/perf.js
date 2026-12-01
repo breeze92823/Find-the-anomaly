@@ -28,7 +28,7 @@ export function createAdaptiveQuality({ renderer, postfx, setNeonBloom }) {
     const L = C.levels[l]
     const composer = postfx.active
     return {
-      shadowEvery: preset?.shadows ? (L.shadowEvery ?? 1) : 1,
+      shadowEvery: preset?.shadows ? Math.max(L.shadowEvery ?? 1, preset.shadowEvery ?? 1) : 1,
       msaa: composer ? (L.msaa ?? 4) : 4,
       bloom: composer ? L.bloom !== false : true,
     }

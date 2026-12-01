@@ -20,6 +20,33 @@ let masterLP = null
 let inRide = false
 let wantMusic = false
 let muted = false
+// Phones and tablets: the audio thread has far less headroom. Past it the output
+// stutters (buffers repeat: a "corrupted", overlapping sound) and can drop out for a
+// while, so the graph is lighter there: equal-power panning instead of HRTF, a
+// shorter hall, no oversampling, a smaller voice pool and bigger audio buffers.
+const LITE = (() => {
+  try {
+    return matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0
+  } catch {
+    return false
+  }
+})()
+// iOS Safari has played contexts made at a non-hardware sample rate distorted, so the
+// lower rate below is for the other phones/tablets (Android) only.
+const IOS = (() => {
+  try {
+    return /iP(hone|ad|od)/.test(navigator.platform) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  } catch {
+    return false
+  }
+})()
+// Every voice is low-passed at AUDIO.lowpass (6.5 kHz) and nothing is synthesised above
+// ~6 kHz, so a 24 kHz context (12 kHz Nyquist) sounds the same and halves the audio
+// thread's work for every node (convolvers included). The browser resamples to the device.
+const LITE_RATE = LITE && !IOS ? AUDIO.liteSampleRate : 0
+const PAN_MODEL = LITE ? 'equalpower' : 'HRTF'
+const MAX_VOICES = LITE ? AUDIO.liteVoices : AUDIO.maxVoices
+const MAX_CRITICAL = LITE ? AUDIO.liteCritical : AUDIO.maxCritical
 try {
   muted = localStorage.getItem(AUDIO.storageKey) === 'muted'
 } catch {
@@ -54,12 +81,26 @@ function makeNoise(kind, seconds = 4) {
 
 function start() {
   if (ctx) {
-    if (ctx.state === 'suspended') ctx.resume()
+    // 'suspended' (autoplay, tab switch) or iOS 'interrupted' (call, overload): any tap brings it back.
+    if (ctx.state !== 'running' && !document.hidden) ctx.resume().catch(() => {})
     return
   }
   const AC = window.AudioContext || window.webkitAudioContext
   if (!AC) return
-  ctx = new AC()
+  try {
+    ctx = new AC({ latencyHint: LITE ? 'playback' : 'interactive', ...(LITE_RATE ? { sampleRate: LITE_RATE } : {}) })
+  } catch {
+    try {
+      ctx = new AC({ latencyHint: LITE ? 'playback' : 'interactive' })
+    } catch {
+      ctx = new AC()
+    }
+  }
+  // The system may stop the context on its own (mobile audio focus, an underrun):
+  // try to resume it as soon as the page is visible.
+  ctx.addEventListener?.('statechange', () => {
+    if (ctx.state !== 'running' && ctx.state !== 'closed' && !document.hidden) ctx.resume().catch(() => {})
+  })
   const comp = ctx.createDynamicsCompressor()
   comp.threshold.value = -18
   comp.knee.value = 12
@@ -96,7 +137,7 @@ function start() {
     curve[i] = Math.sign(x) * y
   }
   clip.curve = curve
-  clip.oversample = '2x'
+  clip.oversample = LITE ? 'none' : '2x'
   lp.connect(comp).connect(limiter).connect(master).connect(pre).connect(clip).connect(ctx.destination)
   for (const [name, level] of [['ui', AUDIO.ui], ['sfx', AUDIO.sfx], ['amb', AUDIO.ambience], ['step', AUDIO.footstep], ['ride', AUDIO.ride], ['train', AUDIO.ride * AUDIO.train], ['music', AUDIO.music], ['scare', AUDIO.scare]]) {
     bus[name] = ctx.createGain()
@@ -105,12 +146,15 @@ function start() {
   }
   // Small metal-box reverb for the wagon (shots, voices): synthetic impulse response.
   verbIn = ctx.createGain()
+  // Phones: mono impulses (one convolution instead of two) and shorter tails; the
+  // convolvers run all ride long (the score feeds the hall), so they are the graph's
+  // biggest steady cost.
   const conv = ctx.createConvolver()
-  conv.buffer = makeImpulse(0.75, 3.2)
+  conv.buffer = makeImpulse(LITE ? 0.5 : 0.75, 3.2)
   verbIn.connect(conv).connect(lp)
   hallIn = ctx.createGain()
   const hall = ctx.createConvolver()
-  hall.buffer = makeImpulse(3.6, 2.4)
+  hall.buffer = makeImpulse(LITE ? 1.3 : 3.6, 2.4)
   hallIn.connect(hall).connect(lp)
   noise.white = makeNoise('white', 2)
   noise.pink = makeNoise('pink', 6)
@@ -121,8 +165,9 @@ function start() {
 
 function makeImpulse(seconds, decay) {
   const len = Math.floor(ctx.sampleRate * seconds)
-  const buf = ctx.createBuffer(2, len, ctx.sampleRate)
-  for (let ch = 0; ch < 2; ch++) {
+  const chans = LITE ? 1 : 2
+  const buf = ctx.createBuffer(chans, len, ctx.sampleRate)
+  for (let ch = 0; ch < chans; ch++) {
     const d = buf.getChannelData(ch)
     for (let i = 0; i < len; i++) {
       const t = i / len
@@ -140,8 +185,8 @@ export function install() {
   window.addEventListener('keydown', go, { capture: true })
   document.addEventListener('visibilitychange', () => {
     if (!ctx) return
-    if (document.hidden) ctx.suspend()
-    else ctx.resume()
+    if (document.hidden) ctx.suspend().catch(() => {})
+    else ctx.resume().catch(() => {})
   })
 }
 
@@ -170,9 +215,9 @@ function voice(name, gap, life, busName, build, pan = 0, critical = false) {
   if (!ctx || muted || ctx.state !== 'running') return
   const now = ctx.currentTime
   if (now - (lastPlayed.get(name) ?? -1) < gap) return
-  if (voices >= AUDIO.maxVoices && !critical) return
+  if (voices >= MAX_VOICES && !critical) return
   // Even the scares have a ceiling: past it a pile-up only turns into mush.
-  if (voices >= AUDIO.maxVoices + AUDIO.maxCritical) return
+  if (voices >= MAX_VOICES + MAX_CRITICAL) return
   lastPlayed.set(name, now)
   voices++
   const out = ctx.createGain()
@@ -191,7 +236,7 @@ function voice(name, gap, life, busName, build, pan = 0, critical = false) {
   // Free the slot when it is done, but fade before disconnecting: a voice still
   // ringing (a long tail) must never be chopped off with a click.
   setTimeout(() => {
-    voices--
+    voices = Math.max(0, voices - 1)
     if (!ctx) return
     out.gain.cancelScheduledValues(ctx.currentTime)
     out.gain.setTargetAtTime(0, ctx.currentTime, 0.02)
@@ -452,6 +497,13 @@ function startRide() {
   lfo.start()
   stop.push(lfo)
   // Traction motor: a low growl plus a faint inverter whine, both tracking speed.
+  // Phones: these and the ballast hum below sit at -60 dB or lower under a train bus
+  // that is barely audible already (and mostly below what phone speakers play), so
+  // they are left out there rather than spending the audio thread on them.
+  if (LITE) {
+    ride = { out, stop, roarF, roarG, rumbleF, motor: null, whine: null, windF }
+    return
+  }
   const motor = ctx.createOscillator()
   motor.type = 'sawtooth'
   motor.frequency.value = 44
@@ -477,15 +529,20 @@ function startRide() {
 }
 
 // Speed in m/s (about 13..18): moves the roar, the motor pitch and the wind.
+// Called per frame, applied ~8 times a second (the glides are 0.5 s+ anyway), so the
+// params' automation timelines stay short.
+let rideSpeedAt = 0
 export function setRideSpeed(v) {
   if (!ride) return
   const t = ctx.currentTime
+  if (t - rideSpeedAt < 0.12) return
+  rideSpeedAt = t
   const k = v / 16
   ride.roarF.frequency.setTargetAtTime(220 + v * 9, t, 0.5)
   ride.roarG.gain.setTargetAtTime(0.22 + k * 0.14, t, 0.5)
   ride.rumbleF.frequency.setTargetAtTime(80 + v * 2.5, t, 0.5)
-  ride.motor.frequency.setTargetAtTime(30 + v * 1.0, t, 0.6)
-  ride.whine.frequency.setTargetAtTime(380 + v * 16, t, 0.6)
+  ride.motor?.frequency.setTargetAtTime(30 + v * 1.0, t, 0.6)
+  ride.whine?.frequency.setTargetAtTime(380 + v * 16, t, 0.6)
   ride.windF.frequency.setTargetAtTime(900 + v * 45, t, 0.8)
 }
 
@@ -497,14 +554,16 @@ export function setListener(camera) {
   const fx = -e[8]
   const fy = -e[9]
   const fz = -e[10]
+  // Plain values, never automation: an automated listener puts every panner on the
+  // per-sample path, which (with a camera that sways every frame) overloaded the
+  // audio thread on phones.
   if (l.positionX) {
-    const t = ctx.currentTime
-    l.positionX.setTargetAtTime(e[12], t, 0.02)
-    l.positionY.setTargetAtTime(e[13], t, 0.02)
-    l.positionZ.setTargetAtTime(e[14], t, 0.02)
-    l.forwardX.setTargetAtTime(fx, t, 0.02)
-    l.forwardY.setTargetAtTime(fy, t, 0.02)
-    l.forwardZ.setTargetAtTime(fz, t, 0.02)
+    l.positionX.value = e[12]
+    l.positionY.value = e[13]
+    l.positionZ.value = e[14]
+    l.forwardX.value = fx
+    l.forwardY.value = fy
+    l.forwardZ.value = fz
     l.upX.value = e[4]
     l.upY.value = e[5]
     l.upZ.value = e[6]
@@ -515,9 +574,9 @@ export function setListener(camera) {
 }
 
 // A 3D source feeding `out`; returns the node to connect sources to.
-function at(out, p, ref = 1.2, model = 'HRTF') {
+function at(out, p, ref = 1.2, model = PAN_MODEL) {
   const pn = ctx.createPanner()
-  pn.panningModel = model
+  pn.panningModel = LITE ? 'equalpower' : model
   pn.distanceModel = 'inverse'
   pn.refDistance = ref
   pn.rolloffFactor = 1
@@ -644,7 +703,7 @@ export function sparks(p) {
   if (!rideOk()) return
   voice('sparks', 1.2, 1, 'train', (t, out) => {
     const node = at(out, p, 2)
-    for (let i = 0; i < 16; i++) burst(node, t + Math.random() * 0.35, { kind: 'white', type: 'highpass', freq: 2500, q: 0.7, peak: 0.12 + Math.random() * 0.15, attack: 0.001, decay: 0.015 })
+    for (let i = 0; i < (LITE ? 7 : 16); i++) burst(node, t + Math.random() * 0.35, { kind: 'white', type: 'highpass', freq: 2500, q: 0.7, peak: 0.12 + Math.random() * 0.15, attack: 0.001, decay: 0.015 })
     tone(node, t, 100, { type: 'sawtooth', peak: 0.05, attack: 0.01, decay: 0.35 })
   })
 }
@@ -821,7 +880,7 @@ function shaper(amount = 6) {
     c[i] = Math.tanh(x * amount) / Math.tanh(amount)
   }
   ws.curve = c
-  ws.oversample = '2x'
+  ws.oversample = LITE ? 'none' : '2x'
   return ws
 }
 function hall(node, amount) {
@@ -908,8 +967,9 @@ function startMusic() {
   const stop = []
   // Drone.
   const droneF = filter('lowpass', 200, 3)
-  const droneG = gainNode(0.16)
-  for (const [t, f] of [['sawtooth', 55], ['sawtooth', 55.35], ['sine', 27.5]]) {
+  const droneG = gainNode(LITE ? 0.26 : 0.16) // one voice on phones: a little louder
+  // Phones: one saw (the detuned twin and the 27.5 Hz sub are lost on phone speakers).
+  for (const [t, f] of LITE ? [['sawtooth', 55]] : [['sawtooth', 55], ['sawtooth', 55.35], ['sine', 27.5]]) {
     const o = osc(t, f)
     o.connect(droneF)
     o.start()
@@ -962,8 +1022,12 @@ export function musicUpdate(dt, tension) {
   const m = music
   const t = ctx.currentTime
   m.tension += (tension - m.tension) * Math.min(1, dt * 0.8)
-  m.tensionG.gain.setTargetAtTime(m.tension * 0.045, t, 0.4)
-  m.droneF.frequency.setTargetAtTime(170 + m.tension * 520, t, 0.6)
+  // ~8 updates a second, not one per frame (long glides; keeps the timelines short).
+  if (t - (m.paramAt ?? 0) >= 0.12) {
+    m.paramAt = t
+    m.tensionG.gain.setTargetAtTime(m.tension * 0.045, t, 0.4)
+    m.droneF.frequency.setTargetAtTime(170 + m.tension * 520, t, 0.6)
+  }
   m.chordT -= dt
   if (m.chordT <= 0) {
     m.chordT = 9 + Math.random() * 5

@@ -138,7 +138,9 @@ export const NEON = { k: 3.5, plainMax: 1.2 }
 // is a full-screen multi-pass blur, so it stays off on phones).
 export const COARSE_POINTER = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
 export const DEFAULT_GRAPHICS = COARSE_POINTER ? 'Medium' : 'High'
-export const MOBILE_GRAPHICS_CAP = { dpr: 1.5, shadowMap: 1024, particles: 0.6 }
+// shadowEvery: phones redraw the shadow map every 2nd frame from the start (the lights and the
+// wagon are fixed; only riders shift a little), halving the shadow pass on weak GPUs.
+export const MOBILE_GRAPHICS_CAP = { dpr: 1.5, shadowMap: 1024, particles: 0.6, shadowEvery: 2 }
 // Adaptive quality (perf.js), every device: the resolution (pixel ratio) is never lowered.
 // While frames average slower than `slowMs` it steps down one level (checked every `every` s,
 // after `warmup` s), and back up once they are faster than `fastMs`. Levels are cumulative:
@@ -165,7 +167,7 @@ export function graphicsPreset(name) {
   const p = GRAPHICS_PRESETS[name] ?? GRAPHICS_PRESETS[DEFAULT_GRAPHICS]
   if (!COARSE_POINTER) return p
   const cap = MOBILE_GRAPHICS_CAP
-  return { ...p, dpr: Math.min(p.dpr, cap.dpr), shadowMap: Math.min(p.shadowMap, cap.shadowMap), bloom: false, particles: Math.min(p.particles, cap.particles) }
+  return { ...p, dpr: Math.min(p.dpr, cap.dpr), shadowMap: Math.min(p.shadowMap, cap.shadowMap), bloom: false, particles: Math.min(p.particles, cap.particles), shadowEvery: cap.shadowEvery }
 }
 
 // --- Touch controls (touch.js) --------------------------------------------------
@@ -427,6 +429,9 @@ export const AUDIO = {
   storageKey: 'fta.audio',
   maxVoices: 10, // one-shots sounding at once; the quietest new ones are skipped beyond this
   maxCritical: 6, // scares may go past maxVoices by this many, never further
+  liteVoices: 6, // the same two limits on phones/tablets (less audio-thread headroom)
+  liteCritical: 4,
+  liteSampleRate: 24000, // phones/tablets (not iOS): AudioContext rate; everything is low-passed at 6.5 kHz anyway
   stackDuck: 0.18, // each one-shot already playing lowers a new one: gain 1/sqrt(1 + k*n)
   ambience: 0.22, // lobby ambience bus (distant train passes)
   ride: 0.55, // the wagon: riders, the revolver, impacts
