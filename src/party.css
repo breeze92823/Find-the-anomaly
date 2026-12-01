@@ -523,3 +523,9 @@ body.in-run .pt-leave,
     font-size: 16px;
   }
 }
+
+/* Tutorial picked: party sizes above 1 are off (a solo practice ride). */
+.pt-size.dim {
+  cursor: default;
+  opacity: 0.4;
+}

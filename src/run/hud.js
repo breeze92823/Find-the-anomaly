@@ -2,9 +2,14 @@
 // reload hint, key hints for mouse players and a thumb cluster for touch; plus
 // the hunt's screen layers: scare overlay (vignette, blood at the edges, the
 // blackout, film grain), the wagon title card, the Coins banner, a hint line
-// and the end-of-run card. Pure view: run/index.js and run/game.js drive it.
+// and the spectating bar (out: whose ride you watch, previous / next); the
+// tutorial's Conductor box (portrait, name, Car n / m, typed-out lines), the
+// Last Life banner, and the scanner's corner brackets while it reads someone. The
+// boarding and results screens are run/screens.js. Pure view: run/index.js and
+// run/game.js drive it.
 import './hud.css'
-import { TRAIN, WAGON } from '../config.js'
+import { TUTORIAL, WAGON } from '../config.js'
+import { paintConductor } from './paint.js'
 
 const HEART = '<svg viewBox="0 0 24 24" class="run-heart"><path d="M12 21s-7.5-4.6-9.6-9.1C.8 8.4 2.9 4.5 6.6 4.5c2.2 0 3.6 1.2 4.4 2.5h2c.8-1.3 2.2-2.5 4.4-2.5 3.7 0 5.8 3.9 4.2 7.4C19.5 16.4 12 21 12 21z"/></svg>'
 
@@ -32,21 +37,62 @@ export function createRunHud(actions) {
   const top = el('div', 'run-top')
   const timer = el('div', 'run-timer', '1:30')
   const wagonNo = el('div', 'run-wagon', '')
-  const hearts = el('div', 'run-hearts', HEART.repeat(TRAIN.lives))
+  const hearts = el('div', 'run-hearts', '') // tutorial only (maxLives)
   const intro = el('div', 'run-intro', WAGON.intro.join('<br>'))
   const hint = el('div', 'run-hint', '')
-  top.append(timer, wagonNo, hearts, intro, hint)
+  // The streak pot (TRAIN.pot): hidden while empty.
+  const potEl = el('div', 'run-pot', '<small>STREAK POT</small><i class="coin"></i><b>0</b>')
+  top.append(timer, wagonNo, hearts, potEl, intro, hint)
+  // Station stop: cash out the pot (E / the button) or walk through the door to ride on.
+  const stopEl = el(
+    'div',
+    'run-stop',
+    `<small>STATION STOP</small>
+     <p class="run-stop-pot"><i class="coin"></i><b>0</b></p>
+     <button type="button" class="run-stop-cash"><kbd>E</kbd>Cash Out</button>
+     <p class="run-stop-note">Or walk through the door to ride on: the pot grows <span></span> next wagon, but you lose it if the train takes you.</p>`,
+  )
+  stopEl.querySelector('.run-stop-cash').addEventListener('pointerdown', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    actions.cashOut?.()
+  })
   const dot = el('div', 'run-dot')
   const reload = el('div', 'run-reload', 'RELOADING')
-  const keys = el(
-    'div',
-    'run-keys',
-    [['LMB', 'Shoot'], ['RMB', 'Zoom'], ['F', 'Ping'], ['C', 'Crouch'], ['G', 'Emotes']].map(([k, t]) => `<div><kbd>${k}</kbd>${t}</div>`).join('') +
-      `<div class="big"><kbd>Q</kbd>Scanner <span><i class="coin"></i>${WAGON.scannerPrice}</span></div>`,
-  )
+  const keys = el('div', 'run-keys')
+  // scanner: the scanner is out (LMB/RMB hold to scan); price: Coins per reading (0 = free, the tutorial).
+  const keyState = { scanner: null, price: null }
+  function paintKeys(scanner, price) {
+    if (keyState.scanner === scanner && keyState.price === price) return
+    keyState.scanner = scanner
+    keyState.price = price
+    const mouse = scanner ? [['LMB', 'Hold: Scan'], ['RMB', 'Hold: Scan']] : [['LMB', 'Shoot'], ['RMB', 'Zoom']]
+    keys.innerHTML =
+      [...mouse, ['F', 'Ping'], ['C', 'Crouch'], ['G', 'Emotes']].map(([k, t]) => `<div><kbd>${k}</kbd>${t}</div>`).join('') +
+      `<div class="big"><kbd>Q</kbd>Scanner <span>${!price ? 'Free' : `<i class="coin"></i>${price}/scan`}</span></div>`
+  }
+  paintKeys(false, 0)
+  // The scanner's red corner brackets around the centre while it reads a passenger.
+  const scanBox = el('div', 'run-scanbox', '<i></i><i></i><i></i><i></i><b></b>')
+  // The tutorial's Conductor: portrait, name, Car n / m and the line being typed out.
+  const cond = el('div', 'run-cond', `<span class="run-cond-face"></span><div class="run-cond-body"><div class="run-cond-head"><b>${TUTORIAL.name}</b><span class="run-cond-car"></span></div><p class="run-cond-text"></p></div>`)
+  const face = paintConductor(160)
+  cond.querySelector('.run-cond-face').appendChild(face)
+  const condText = cond.querySelector('.run-cond-text')
+  const condCar = cond.querySelector('.run-cond-car')
+  // Last Life (tutorial): a dark band across the screen for a few seconds.
+  const lastLife = el('div', 'run-lastlife', '<p class="tags"></p><h2>Last Life</h2><hr><p class="sub">One more mistake and the ride is over.</p>')
   const card = el('div', 'run-card', '<b></b><small></small>')
   const bank = el('div', 'run-bank', '')
-  const over = el('div', 'run-over', '<div class="panel"><h2></h2><p class="sub"></p><ul></ul><button type="button">Back to the station</button></div>')
+  // Out: watching a teammate. Big arrow buttons (touch and mouse) and the arrow keys switch.
+  const spec = el('div', 'run-spec', '<button type="button" class="prev" aria-label="Previous player">&#8249;</button><div><small>SPECTATING</small><b></b><span>You are out. Your team rides on.</span></div><button type="button" class="next" aria-label="Next player">&#8250;</button>')
+  for (const [cls, dir] of [['prev', -1], ['next', 1]]) {
+    spec.querySelector(`.${cls}`).addEventListener('pointerdown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      actions.spectate?.(dir)
+    })
+  }
 
   // Touch: press-and-hold buttons report down/up; taps report down only.
   const touch = el('div', 'run-touch')
@@ -64,7 +110,7 @@ export function createRunHud(actions) {
     return b
   }
   touch.append(
-    button('fire', 'FIRE', actions.fire),
+    button('fire', 'FIRE', actions.fire, actions.fireUp),
     button('aim', 'AIM', (b) => {
       b.classList.toggle('on')
       actions.aim(b.classList.contains('on'))
@@ -80,7 +126,7 @@ export function createRunHud(actions) {
       actions.sprint(b.classList.contains('on'))
     }),
   )
-  root.append(layers, top, dot, reload, keys, touch, card, bank, over)
+  root.append(layers, top, dot, reload, keys, touch, card, bank, spec, scanBox, cond, lastLife, stopEl)
   document.body.appendChild(root)
 
   // Film grain: a small noise canvas repainted ~20 times a second while visible.
@@ -113,22 +159,98 @@ export function createRunHud(actions) {
   let cardTimer = 0
   let bankTimer = 0
   let lastText = ''
-  let onOver = null
-  over.querySelector('button').addEventListener('click', () => onOver?.())
+  let lastLifeTimer = 0
+
+  // The Conductor's lines: one at a time, typed out, each held a while before the next.
+  const talk = { lines: [], text: '', shown: 0, holdUntil: 0, timer: 0 }
+  function nextLine() {
+    const line = talk.lines.shift()
+    if (line == null) return
+    talk.text = line
+    talk.shown = 0
+    talk.holdUntil = 0
+    condText.textContent = ''
+    cond.classList.remove('pop')
+    void cond.offsetWidth
+    cond.classList.add('pop')
+  }
+  function talkTick() {
+    const now = performance.now() / 1000
+    if (talk.shown < talk.text.length) {
+      talk.shown = Math.min(talk.text.length, talk.shown + TUTORIAL.typeSpeed * 0.04)
+      condText.textContent = talk.text.slice(0, Math.floor(talk.shown))
+      if (talk.shown >= talk.text.length) talk.holdUntil = now + Math.max(TUTORIAL.hold, talk.text.length * TUTORIAL.perChar)
+    } else if (talk.lines.length && now >= talk.holdUntil) nextLine()
+  }
   window.addEventListener('keydown', (e) => {
-    if (onOver && (e.code === 'Enter' || e.code === 'Space')) {
-      e.preventDefault()
-      onOver()
-    }
+    if (!root.classList.contains('spectating') || root.classList.contains('ended')) return
+    if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') actions.spectate?.(e.code === 'ArrowLeft' ? -1 : 1)
   })
 
+  const conductor = {
+    // The box is up for the whole tutorial ride (the last line stays).
+    show(on) {
+      cond.classList.toggle('on', on)
+      clearInterval(talk.timer)
+      talk.lines.length = 0
+      talk.text = ''
+      condText.textContent = ''
+      if (on) talk.timer = setInterval(talkTick, 40)
+    },
+    car(n, total) {
+      condCar.textContent = `Car ${n} / ${total}`
+    },
+    // After whatever is being said now.
+    queue(lines) {
+      talk.lines.push(...lines)
+      if (talk.shown >= talk.text.length && performance.now() / 1000 >= talk.holdUntil) nextLine()
+    },
+    // Cuts in: drops the rest of the queue.
+    say(line) {
+      talk.lines.length = 0
+      talk.lines.push(line)
+      nextLine()
+    },
+  }
+
   return {
+    conductor,
+    // tags: anomaly names learned this ride (shown above the title).
+    lastLife(tags = []) {
+      clearTimeout(lastLifeTimer)
+      lastLife.querySelector('.tags').innerHTML = tags.map((t) => `<span>${t.replace(/[&<>]/g, '')}</span>`).join('<i></i>')
+      lastLife.classList.remove('on')
+      void lastLife.offsetWidth
+      lastLife.classList.add('on')
+      lastLifeTimer = setTimeout(() => lastLife.classList.remove('on'), 4200)
+    },
+    keys: paintKeys,
+    // The streak pot's Coins (0 hides it).
+    pot(n) {
+      potEl.classList.toggle('on', n > 0)
+      potEl.querySelector('b').textContent = n.toLocaleString()
+    },
+    // Station stop: pot = Coins to cash out, next = what the next wagon would add; null hides it.
+    stop(pot, next = 0) {
+      stopEl.classList.toggle('on', pot != null)
+      if (pot == null) return
+      stopEl.querySelector('.run-stop-pot b').textContent = pot.toLocaleString()
+      stopEl.querySelector('.run-stop-note span').textContent = `+${next.toLocaleString()}`
+    },
+    // k 0..1 while the scanner reads someone; < 0 hides the brackets.
+    scanning(k) {
+      scanBox.classList.toggle('on', k >= 0)
+      if (k >= 0) scanBox.style.setProperty('--k', Math.min(1, k).toFixed(3))
+    },
     show(on) {
       document.body.classList.toggle('in-run', on)
       if (!on) {
         for (const b of touch.querySelectorAll('.on')) b.classList.remove('on')
-        over.classList.remove('on')
         card.classList.remove('on')
+        root.classList.remove('ended', 'spectating')
+        lastLife.classList.remove('on')
+        scanBox.classList.remove('on')
+        conductor.show(false)
       }
     },
     // Clears the intro line, hint and card at once (a scare cuts in).
@@ -206,19 +328,21 @@ export function createRunHud(actions) {
       grainOn = s.grain
       if (grainOn > 0.01) paintGrain(performance.now())
     },
-    gameOver({ title, sub, lines }, onClose) {
-      over.querySelector('h2').textContent = title
-      over.querySelector('.sub').textContent = sub
-      over.querySelector('ul').innerHTML = lines.map(([k, v]) => `<li><span>${k}</span><b>${v}</b></li>`).join('')
-      onOver = onClose
-      over.classList.add('on')
-      root.classList.add('ended')
-      if (document.pointerLockElement) document.exitPointerLock?.() // the button needs a free cursor
+    // The run is over (results screen up): the hunt's HUD goes.
+    ended(on) {
+      root.classList.toggle('ended', on)
+      if (on) {
+        for (const b of touch.querySelectorAll('.on')) b.classList.remove('on')
+        card.classList.remove('on')
+      }
     },
-    hideGameOver() {
-      over.classList.remove('on')
-      root.classList.remove('ended')
-      onOver = null
+    // Out: name = the teammate being watched (null = not spectating); many = more than one to pick.
+    spectating(name, many = false) {
+      root.classList.toggle('spectating', name != null)
+      if (name == null) return
+      spec.querySelector('b').textContent = name
+      spec.classList.toggle('many', many)
+      for (const b of touch.querySelectorAll('.on')) b.classList.remove('on')
     },
   }
 }

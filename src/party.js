@@ -26,7 +26,8 @@ const REFUSED = {
 export const hasWonNormal = () => (store.save.stats.wins || 0) >= 1
 export const checkpointOpen = () => (store.save.stats.reached || 0) >= TRAIN.checkpoint
 
-export function createParty({ hud, ui, onBoard }) {
+// onBoard(opts) the party departs; onReboard(opts) a `board` while already riding (Ride Again).
+export function createParty({ hud, ui, onBoard, onReboard }) {
   let room = null
   let clockOffset = 0 // server time - local time
   const now = () => Date.now() + clockOffset
@@ -90,6 +91,7 @@ export function createParty({ hud, ui, onBoard }) {
       cancelAt: () => (online() ? bay(joined)?.cancelAt ?? 0 : local[joined]?.cancelAt ?? 0) - now(),
       checkpoint: checkpointOpen() ? TRAIN.checkpoint : 0,
       unlocked: hasWonNormal(),
+      suggestTutorial: store.tutorialPending(),
       onCreate: (opts) => create(opts),
       onCancel: () => cancel(),
     })
@@ -103,7 +105,9 @@ export function createParty({ hud, ui, onBoard }) {
     if (joined !== i) return // stepped out while the friends list loaded
     const locked = !hasWonNormal()
     const difficulty = locked && DIFFICULTY[opts.difficulty]?.locked ? 'normal' : opts.difficulty
-    const msg = { size: opts.size, difficulty, endless: !locked && opts.endless, friendsOnly: opts.friendsOnly, startAt: opts.startAt ?? 1, friends }
+    // The tutorial is a solo practice ride from the first car (the server enforces it too).
+    const solo = !!DIFFICULTY[difficulty]?.solo
+    const msg = { size: solo ? 1 : opts.size, difficulty, endless: !locked && opts.endless, friendsOnly: !solo && opts.friendsOnly, startAt: solo ? 1 : opts.startAt ?? 1, friends: solo ? [] : friends }
     ui.close()
     if (online()) return netSend('createParty', msg)
     // Offline: the same flow, solo.
@@ -149,12 +153,12 @@ export function createParty({ hud, ui, onBoard }) {
   }
 
   function board(m) {
-    if (boarding) return
+    const reboard = boarding
     boarding = true
     ui.close()
     joined = -1
     leader = false
-    onBoard({
+    ;(reboard ? onReboard : onBoard)?.({
       bay: m.bay,
       partyId: m.partyId ?? '',
       seed: m.seed | 0,
@@ -167,9 +171,19 @@ export function createParty({ hud, ui, onBoard }) {
     })
   }
 
+  // The new-player guide's Start Tutorial: a solo practice ride right away (the server boards it;
+  // offline the same board runs locally).
+  function startTutorial() {
+    if (boarding) return
+    if (joined >= 0) leave()
+    if (online()) return void netSend('startTutorial')
+    board({ bay: 0, seed: 0, difficulty: 'tutorial', endless: false, startAt: 1, size: 1, friends: 0, members: [] })
+  }
+
   return {
     bay,
     isMine,
+    startTutorial,
     now,
     get joined() {
       return joined

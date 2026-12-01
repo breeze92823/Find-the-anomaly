@@ -272,7 +272,7 @@ export function createPassengers(wagonRoot, wagon, onSound, onMonster) {
   const seatFree = (s) => !occupied.has(s) && ![...occupied].some((c) => c.side === s.side && Math.abs(c.z - s.z) < 1.3)
 
   // spec: { riders, monsters: [[anomaly ids], ...], decoys, shy }. Seats `riders`
-  // people (never two neighbours) plus one standing by a door; the first
+  // people (no two neighbours unless the car is crowded) plus one standing by a door; the first
   // monsters.length of them (on seats away from the boarding door) are monsters.
   // Deterministic for a seed. Returns the monsters.
   function populate(seed, spec) {
@@ -280,11 +280,14 @@ export function createPassengers(wagonRoot, wagon, onSound, onMonster) {
     rnd = mulberry32(seed)
     const pool = wagon.seats.slice()
     const chosen = []
+    const skipped = []
     while (chosen.length < spec.riders && pool.length) {
       const s = pool.splice(Math.floor(rnd() * pool.length), 1)[0]
-      if (chosen.some((c) => c.side === s.side && Math.abs(c.z - s.z) < 1.3)) continue
-      chosen.push(s)
+      if (chosen.some((c) => c.side === s.side && Math.abs(c.z - s.z) < 1.3)) skipped.push(s)
+      else chosen.push(s)
     }
+    // A big party's crowded car: neighbours sit side by side once the spaced seats run out.
+    while (chosen.length < spec.riders && skipped.length) chosen.push(skipped.splice(Math.floor(rnd() * skipped.length), 1)[0])
     // Monsters sit away from the boarding door (else you find them by bumping into them).
     const far = chosen.map((s, i) => i).filter((i) => chosen[i].z < wagon.length / 2 - 3)
     const monsterSeats = new Map()

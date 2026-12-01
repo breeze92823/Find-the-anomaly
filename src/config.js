@@ -315,8 +315,9 @@ export const LOBBY = {
 // backend's src/constants.ts.
 export const PARTY = {
   sizes: [1, 2, 3, 4],
-  passengersFrom: 3, // parties of this size or more ride with PASSENGER_MUL x the riders
-  passengerMul: 1.5,
+  // Riders per wagon x this, by the party's size when it departs (index 0 = solo). Players who are
+  // out later do not change it: a team that loses people has a harder train.
+  passengers: [1, 1.25, 1.5, 1.75],
   friendCoinBonus: 0.05, // Friends Only: +5% Coins per friend in the party
   decide: 30, // s before the Create Party window auto-cancels (server DECIDE_MS)
   maxBoxityParty: 4, // Boxity friend parties launched together (party.enable)
@@ -331,10 +332,19 @@ export const PARTY = {
 // Difficulties (Create Party window, game.js). Hard and Nightmare, and the Endless setting, open
 // after the first win on Normal or harder (stats.wins). Coins are multiplied by `coins`.
 export const DIFFICULTY = {
-  tutorial: { name: 'Tutorial', pips: 1, color: '#4cd964', wagons: 3, time: 1.35, tellHold: 1.4, lives: 5, coins: 0.5, locked: false },
-  normal: { name: 'Normal', pips: 2, color: '#ffc53d', time: 1, tellHold: 1, lives: 3, coins: 1, locked: false },
-  hard: { name: 'Hard', pips: 3, color: '#ff8a1a', time: 0.82, tellHold: 0.8, lives: 2, coins: 1.5, locked: true },
-  nightmare: { name: 'Nightmare', pips: 3, color: '#ff3b30', time: 0.68, tellHold: 0.62, lives: 1, coins: 2.2, locked: true },
+  // lives: only the tutorial has them (a wrong shot or the clock costs one and the wagon starts
+  // again, reshuffled). Everywhere else one wrong shot puts that player out (they spectate the
+  // team), and the clock running out ends the run for everyone.
+  // The tutorial is a solo practice ride (party size 1, the server enforces it): the Conductor
+  // talks you through it (TUTORIAL), the scanner is free, and it pays nothing at all (coins: 0,
+  // no Index entries, quests, bests or Wins).
+  // time / tellHold scale the whole table (Hard starts about where Normal's W2-3 is, Nightmare
+  // about W4-5); timeRamp / tellRamp multiply again per wagon (^ wagon index), so the harder
+  // modes also get harder faster; decoys are added to every wagon. TRAIN.floor bounds it all.
+  tutorial: { name: 'Tutorial', pips: 1, color: '#4cd964', wagons: 4, time: 1.35, tellHold: 1.4, lives: 2, coins: 0, locked: false, solo: true },
+  normal: { name: 'Normal', pips: 2, color: '#ffc53d', time: 1, tellHold: 1, lives: 0, coins: 1, locked: false },
+  hard: { name: 'Hard', pips: 3, color: '#ff8a1a', time: 0.85, tellHold: 0.82, timeRamp: 0.98, tellRamp: 0.97, decoys: 1, lives: 0, coins: 1.5, locked: true },
+  nightmare: { name: 'Nightmare', pips: 3, color: '#ff3b30', time: 0.72, tellHold: 0.67, timeRamp: 0.96, tellRamp: 0.95, decoys: 2, lives: 0, coins: 2.2, locked: true },
 }
 // Endless: after the engine car the train loops its last ENDLESS.loopWagons cars, each lap with
 // less time; the run only ends when you die.
@@ -342,7 +352,7 @@ export const ENDLESS = { loopWagons: 3, timePerLap: 0.92, minTime: 0.45 }
 
 // --- Economy (store.js, hud.js). Everything is bought with Coins: never premium currency.
 export const ECONOMY = {
-  startCoins: 50,
+  startCoins: 0, // new players start with nothing: the first wagons and first-clear bonuses pay for the first buys
   freeChest: { coins: 120, cooldown: 4 * 3600 }, // s between free chest claims
   starterPack: { price: 900, coins: 0, items: ['lantern', 'gold-ticket'], title: 'Starter Pack' },
   conductorBundle: { price: 2500, items: ['conductor-hat', 'conductor-coat', 'whistle'], title: 'Conductor Bundle' },
@@ -422,17 +432,93 @@ export const WAGON = {
   walkSpeed: 4.6, sprintSpeed: 7.4, crouchSpeed: 2.4, crouchDrop: 0.55,
   zoomFov: 0.6, // FOV multiplier while aiming (RMB)
   reload: 1.45, // s, every shot needs a reload
-  scannerPrice: 350, // Coins (never premium currency)
+  // The scanner is a last resort: every reading costs Coins (never premium currency), about 4x
+  // what the wagon pays (its reward x the difficulty's Coins), at least `min`. Free in the tutorial.
+  scanner: { perReward: 4, min: 60 },
+  scanTime: 1.1, // s holding LMB/RMB on one passenger before the scanner reads them
+  scanShow: 6, // s the read passenger stays tinted (red: not human, grey: human)
   intro: ['One passenger is not human.', 'Shoot it to open the door ahead. Every shot needs a reload.'],
+}
+
+// --- The tutorial ride (run/game.js + run/hud.js conductor box) ------------------------
+// A solo practice ride with no rewards. The Conductor's lines appear in the box at the bottom,
+// typed out at `typeSpeed` characters per second; each stays at least `hold` s (longer lines more).
+// `cars[i]` plays when car i+1 boots, one line after another. The rest are events. {n} = lives left.
+// `hints` (by anomaly id) are said if the player has not found it `hintAfter` s into a car.
+export const TUTORIAL = {
+  name: 'Conductor',
+  typeSpeed: 38,
+  hold: 2.6,
+  perChar: 0.045,
+  hintAfter: 22,
+  cars: [
+    [
+      'Welcome aboard. I am the Conductor, and this is a practice ride.',
+      'One passenger in this car is not human. Your job is to find it.',
+      'Watch them. Count heads, hands, eyes. Something will be wrong.',
+      'Hold RMB to aim. When you are sure, shoot it with LMB.',
+    ],
+    [
+      'Car two. The lights in this one are tired.',
+      'When they go out, keep looking. Some of them only show themselves in the dark.',
+    ],
+    [
+      'Not sure who it is? Press Q for the scanner.',
+      'Hold LMB on a passenger to read them. On a real ride every reading costs Coins. Here it is free.',
+    ],
+    [
+      'The last car. No more help from me.',
+      'Trust your eyes. One shot, the right one.',
+    ],
+  ],
+  kill: 'Good job! See? That thing was not human. Remember what it did.',
+  door: 'The door ahead is open. Walk through it to the next car.',
+  wrong: 'That was a person! You lose a life, and the car shifts around you. Again.',
+  timeout: 'Too slow. When the clock runs out, it comes for you. Again.',
+  lastLife: 'Careful now. One more mistake and the ride is over.',
+  lowTime: 'Hurry. Twenty seconds left.',
+  blackout: 'Lights out. Keep your eyes open...',
+  scanHuman: 'Human. Leave them be.',
+  scanMonster: 'Not human. Put it down.',
+  won: 'That is the whole ride. You are ready for the real train.',
+  lost: 'The train took you. Ride the tutorial again whenever you like.',
+  hints: {
+    neck: 'Look for a neck that is far too long.',
+    turn: 'Heads only turn so far. Watch for one that keeps going.',
+    eyes: 'When the lights die, look for eyes that glow.',
+    hands: 'One, two... three? Count the hands when it goes dark.',
+    darkface: 'In the dark, look at their faces. One of them is not a face.',
+    folded: 'Someone is sitting very, very wrong.',
+    stare: 'Turn away, then look back fast. Who was watching you?',
+    jaw: 'Faces here have no mouths. Watch for one that opens.',
+    twitch: 'Something in here stutters like a broken film.',
+    still: 'Everyone sways with the car. Who does not?',
+    float: 'Look at the seats. Someone is not quite sitting on theirs.',
+    moved: 'Remember where they sit. After the dark, who moved?',
+    freeze: 'Watch from the corner of your eye. Who freezes when you look?',
+    smile: 'Aim at their faces. One of them likes it.',
+    tall: 'Compare them. One is a little too long everywhere.',
+    late: 'They all sway together. One is a beat behind.',
+    whisper: 'Walk close and listen. Someone is whispering.',
+    cracks: 'Turn your back and listen for cracking bones.',
+  },
+}
+
+// --- The new-player guide (guide.js): the Conductor offers the Tutorial in the lobby ------
+export const GUIDE = {
+  delay: 1.5, // s in the lobby (save known) before the card shows
+  from: 'The Conductor',
+  title: 'First time on the Last Train?',
+  text: 'Take the Tutorial: a short solo practice ride where I show you how to spot what is not human. No rewards, no team, no pressure.',
+  start: 'Start Tutorial',
+  skip: 'Skip',
+  skipped: 'Tutorial skipped. You can still pick it at any platform.',
 }
 
 // --- The train (run/game.js): wagons from the rear (W1) to the engine (W10) -----------
 // One wagon = one level. The same car is re-dressed for each: new riders, a new
 // monster hidden among them, a shorter clock and shorter tells as the train goes on.
 export const TRAIN = {
-  lives: 3, // hearts for the whole train, not per wagon
-  refillAt: [5, 8], // wagons (1-based) that give one heart back on entry
-  timeoutRestart: 0.5, // clock ran out: lose a heart, the wagon restarts with this share of its time
   // The level table, one row per wagon (rear -> engine):
   //   riders     seated riders, monsters included (plus one standing by a door)
   //   monsters   how many of them are not human (all must die to open the door)
@@ -443,18 +529,36 @@ export const TRAIN = {
   //   tellEvery  s between a monster's episodes [min, max]; tellHold: how long one holds (s)
   //   blackout   the lights die: first (s in), gap [min, max] (s), len (s)
   //   reward     Coins banked when the door opens
+  // The curve (Normal) is exponential: the target fail chance per wagon is 2% x 1.45^(w-1)
+  // (W1 ~2%, W5 ~9%, W8 ~27%, engine ~57%; ~11% of runs clear the engine). To get there:
+  // tellHold = 3.0 x 0.82^(w-1), tellEvery x1.12 per wagon, time = 120 x 0.94^(w-1), decoys
+  // doubling toward the end, riders +1 per wagon, rewards x1.4 per wagon (faster than the
+  // difficulty, so going deeper is always worth it). Re-tune from playtest fail rates.
   wagons: [
-    { riders: 6, monsters: 1, tiers: [1], anomalies: 2, decoys: 0, time: 120, tellEvery: [5, 8], tellHold: 2.6, blackout: { first: 14, gap: [26, 32], len: 2.8 }, reward: 10 },
-    { riders: 7, monsters: 1, tiers: [1], anomalies: 2, decoys: 0, time: 115, tellEvery: [6, 9], tellHold: 2.3, blackout: { first: 14, gap: [24, 30], len: 2.6 }, reward: 15 },
-    { riders: 8, monsters: 1, tiers: [1, 2], anomalies: 1, decoys: 1, time: 110, tellEvery: [7, 10], tellHold: 2.0, blackout: { first: 12, gap: [22, 28], len: 2.4 }, reward: 20 },
-    { riders: 9, monsters: 1, tiers: [2], anomalies: 1, decoys: 1, time: 105, tellEvery: [8, 12], tellHold: 1.7, blackout: { first: 12, gap: [20, 30], len: 2.2 }, reward: 30 },
-    { riders: 10, monsters: 1, tiers: [2], anomalies: 1, decoys: 2, time: 100, tellEvery: [9, 13], tellHold: 1.5, blackout: { first: 11, gap: [20, 30], len: 2.1 }, reward: 40 },
-    { riders: 10, monsters: 1, tiers: [2, 3], anomalies: 1, decoys: 2, time: 95, tellEvery: [10, 14], tellHold: 1.3, blackout: { first: 11, gap: [18, 28], len: 1.8 }, reward: 50 },
-    { riders: 11, monsters: 1, tiers: [3], anomalies: 1, decoys: 3, time: 90, tellEvery: [10, 15], tellHold: 1.1, blackout: { first: 10, gap: [18, 26], len: 1.6 }, reward: 65 },
-    { riders: 11, monsters: 2, tiers: [2, 3], anomalies: 1, decoys: 3, time: 85, tellEvery: [11, 16], tellHold: 0.95, blackout: { first: 10, gap: [16, 26], len: 1.5 }, reward: 80 },
-    { riders: 12, monsters: 2, tiers: [3, 4], anomalies: 1, decoys: 4, time: 80, tellEvery: [12, 17], tellHold: 0.8, blackout: { first: 9, gap: [16, 24], len: 1.3 }, reward: 100 },
-    { boss: true, riders: 12, monsters: 3, tiers: [1, 2, 3], anomalies: 1, decoys: 4, time: 90, tellEvery: [12, 17], tellHold: 0.8, blackout: { first: 9, gap: [16, 24], len: 1.4 }, reward: 150 },
+    { riders: 5, monsters: 1, tiers: [1], anomalies: 3, decoys: 0, time: 120, tellEvery: [4, 6], tellHold: 3.0, blackout: { first: 14, gap: [26, 32], len: 2.8 }, reward: 10 },
+    { riders: 6, monsters: 1, tiers: [1], anomalies: 2, decoys: 0, time: 113, tellEvery: [4.5, 6.5], tellHold: 2.46, blackout: { first: 14, gap: [24, 30], len: 2.6 }, reward: 14 },
+    { riders: 7, monsters: 1, tiers: [1], anomalies: 2, decoys: 0, time: 106, tellEvery: [5, 7.5], tellHold: 2.02, blackout: { first: 12, gap: [22, 28], len: 2.4 }, reward: 20 },
+    { riders: 8, monsters: 1, tiers: [1, 2], anomalies: 2, decoys: 1, time: 100, tellEvery: [5.5, 8.5], tellHold: 1.65, blackout: { first: 12, gap: [20, 30], len: 2.2 }, reward: 27 },
+    { riders: 9, monsters: 1, tiers: [1, 2], anomalies: 1, decoys: 1, time: 94, tellEvery: [6.5, 9.5], tellHold: 1.36, blackout: { first: 11, gap: [20, 30], len: 2.1 }, reward: 38 },
+    { riders: 10, monsters: 1, tiers: [2], anomalies: 1, decoys: 2, time: 88, tellEvery: [7, 10.5], tellHold: 1.11, blackout: { first: 11, gap: [18, 28], len: 1.8 }, reward: 54 },
+    { riders: 11, monsters: 1, tiers: [2, 3], anomalies: 1, decoys: 3, time: 83, tellEvery: [8, 12], tellHold: 0.91, blackout: { first: 10, gap: [18, 26], len: 1.6 }, reward: 75 },
+    { riders: 11, monsters: 2, tiers: [3], anomalies: 1, decoys: 4, time: 78, tellEvery: [9, 13.5], tellHold: 0.75, blackout: { first: 10, gap: [16, 26], len: 1.5 }, reward: 105 },
+    { riders: 12, monsters: 2, tiers: [3, 4], anomalies: 1, decoys: 6, time: 73, tellEvery: [10, 15], tellHold: 0.61, blackout: { first: 9, gap: [16, 24], len: 1.3 }, reward: 148 },
+    { boss: true, riders: 12, monsters: 3, tiers: [1, 2, 3], anomalies: 1, decoys: 7, time: 90, tellEvery: [11, 16.5], tellHold: 0.5, blackout: { first: 9, gap: [16, 24], len: 1.4 }, reward: 300 },
   ],
+  // Streak pot (push your luck): every cleared wagon adds base x growth^(w-1) Coins (x the Coin
+  // Bonus, difficulty and friends multipliers; growth stops at capWagon for Endless) to a pot on
+  // top of the banked reward. The pot is paid only by cashing out at a station stop (after
+  // clearing a wagon in `stops`; Endless also the engine and every `endlessEvery` after it) or by
+  // reaching the engine. A run that ends badly loses it (a solo Revive keeps it). W5 ~105,
+  // W8 ~395, engine ~905 Coins on Normal with no upgrades.
+  pot: { base: 8, growth: 1.5, capWagon: 10, stops: [5, 8], endlessEvery: 3 },
+  // Hard limits after the difficulty and Endless multipliers: a tell is never shorter, a clock never less.
+  floor: { tellHold: 0.35, time: 40 },
+  // Quiet help for new players (never shown): a solo Normal run after `fails` runs in a row lost
+  // in the first `wagons` cars, while the best wagon is under `untilBest`, gets those first cars
+  // softened. Clearing car `wagons` resets the count (stats.earlyFails).
+  assist: { fails: 3, wagons: 3, untilBest: 5, time: 1.15, tellHold: 1.25, decoys: -1 },
   // The train decays as you go forward: each stage (from wagon `from`) sets how
   // bright the panels are (lamp), how many are dead, the lamp tint, how often the
   // tired panel stutters, the fog, exposure, a standing red emergency glow, the
@@ -471,12 +575,32 @@ export const TRAIN = {
   boss: { brake: 2.6 },
   checkpoint: 5, // once a player has reached this wagon, a run can start there (no first-clear bonuses before it)
   shyFrom: 4, // from this wagon on, an episode pulls back early once the player looks straight at it
-  punishFrom: 6, // from this wagon on, a wrong shot also moves a monster one seat closer to you
   // Coins on top of a wagon's reward (all of it times the Coin Bonus upgrade):
   firstClear: [50, 75, 100, 125, 150, 200, 250, 300, 400, 500], // once per wagon, ever
   timeBonusEvery: 8, // +1 Coin per this many seconds left on the clock
   cleanBonus: 0.2, // +20% for a wagon cleared without a wrong shot
   discoverReward: 25, // first time a kind of anomaly goes into the Index
+  killReward: 2, // each monster this player shoots ("Anomalies eliminated")
+  // Revive (results screen, solo runs that ended badly): start the wagon you fell in again.
+  // Coins only, never premium currency; once per run. Price: perReward x the reward of the wagon
+  // you fell in (x the difficulty's Coins), at least `min`: cheap early, a real decision late.
+  revive: { perReward: 3, min: 50, perRun: 1 },
+  // Boarding screen: waits until every teammate has loaded (or maxWait s), shown at least minShow s.
+  boarding: {
+    minShow: 2.2,
+    maxWait: 15,
+    tips: [
+      "Check the windows. The glass doesn't always agree.",
+      'Heads only turn so far.',
+      'Count the hands. Then count them again.',
+      'When the lights die, keep your eyes open.',
+      'One wrong shot and you are off the hunt.',
+      'Something that never moves is not resting.',
+      'Listen when it goes quiet.',
+    ],
+  },
+  // Results screen: back to the station on its own after this many s.
+  results: { leaveIn: 25 },
   // Blackout director (game.js): a warning stutter before the lights die up to this
   // wagon; no blackout in the first seconds of a wagon or right after a kill.
   blackoutWarnUntil: 5,
@@ -487,4 +611,15 @@ export const TRAIN = {
   emergency: '#ff2a14', // red emergency lamp over the front door
   spill: '#ffd29a', // warm light from the next car through the open door
   winTitle: 'You reached the engine.',
+  // Results screen lines: [title, subtitle] per ending.
+  endings: {
+    won: ['Good Ending', 'You reached the engine.'],
+    wonTutorial: ['Good Ending', 'Tutorial complete. You are ready to ride.'],
+    lostTutorial: ['Bad Ending', 'The practice ride is over. Try it again.'],
+    wonTeam: ['Good Ending', 'Your team reached the engine.'],
+    lost: ['Bad Ending', 'The train took you.'],
+    cashed: ['Cashed Out', 'You stepped off with the streak pot.'],
+    cashedTeam: ['Team Cashed Out', 'Your team stepped off with the pot.'],
+    lostTeam: ['Bad Ending', 'The train took everyone.'],
+  },
 }

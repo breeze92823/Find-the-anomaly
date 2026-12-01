@@ -17,7 +17,9 @@ import { DEV_MODE, NET, SERVER_URL } from './config.js'
 import { hydrate, onDirty, setClock, snapshot } from './store.js'
 import { authState, canResolveServer, getPfp, launchRoomId, locateRoom, partyJoined, resolveServerEndpoint, subscribeAuth, updateRoom } from './bloxity.js'
 
-export const net = { room: null, connected: false, hydrated: false }
+// settled: the save this session plays on is known (loaded, a new account, or no server to ask):
+// the new-player guide waits for it so a returning player is never offered the tutorial.
+export const net = { room: null, connected: false, hydrated: false, settled: false }
 
 // --- Identity ---------------------------------------------------------------------
 // Signed-in players use their Bloxity id; everyone else a per-browser guest id (never saved on
@@ -116,6 +118,7 @@ function attach(room) {
   emitRoom(room)
   room.onMessage('progress', (doc) => {
     net.hydrated = true
+    net.settled = true
     lastSaved = ''
     setClock(doc?.serverTime)
     // A reconnect under the same identity: this tab is newer than the save, so push it instead.
@@ -126,6 +129,7 @@ function attach(room) {
   })
   room.onMessage('noProgress', (msg) => {
     net.hydrated = true
+    net.settled = true
     setClock(msg?.serverTime)
     loadedId = sentId
     lastSaved = ''
@@ -133,6 +137,7 @@ function attach(room) {
   })
   room.onMessage('serverError', () => {
     net.hydrated = false
+    net.settled = true
     console.warn('[net] server could not read the saved progress; saving is off for this session')
   })
   room.onMessage('leaderboard', (data) => onLeaderboard(data))
@@ -186,6 +191,7 @@ async function connect() {
     partyJoined(reported) // a Boxity party launch: every member reports the room they landed in
   } catch (err) {
     console.info(`[net] could not reach the server (retrying in ${retryIn}s); playing without saving`, err?.message ?? err)
+    net.settled = true
     setTimeout(connect, retryIn * 1000)
     retryIn = Math.min(retryIn * 2, NET.retryMax)
   } finally {
@@ -201,7 +207,10 @@ export function initNet({ setLeaderboard, replaced: onReplacedFn } = {}) {
   onDirty(queueSave)
   window.addEventListener('pagehide', saveNow)
   document.addEventListener('visibilitychange', () => document.hidden && saveNow())
-  if (!hasServer()) return console.info('[net] no server configured; progress lasts this page')
+  if (!hasServer()) {
+    net.settled = true
+    return console.info('[net] no server configured; progress lasts this page')
+  }
   subscribeAuth((s) => {
     if (!s.ready) return
     if (!net.connected) return void connect()

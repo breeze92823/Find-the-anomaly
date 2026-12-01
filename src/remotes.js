@@ -142,6 +142,7 @@ export function createRemotes({ lobbyScene, runScene, player, run }) {
   }
 
   const seen = new Set()
+  let focused = '' // sid the spectating camera rides behind this frame: its name tag would fill the view
   function update(dt) {
     if (!room?.state?.players) return
     sendPose(dt)
@@ -150,7 +151,8 @@ export function createRemotes({ lobbyScene, runScene, player, run }) {
     seen.clear()
     room.state.players.forEach((p, sid) => {
       if (sid === room.sessionId || p.away) return // away = dropped, may still reconnect
-      const visible = onRun ? p.scene === 'run' && !!party && p.party === party && p.wagon === myWagon : p.scene === 'lobby'
+      // On a run: teammates on this wagon who are still hunting (out = spectating, not in the car).
+      const visible = onRun ? p.scene === 'run' && !!party && p.party === party && p.wagon === myWagon && p.run !== 'out' : p.scene === 'lobby'
       if (!visible) return
       seen.add(sid)
       const r = others.get(sid) ?? make(sid, p)
@@ -160,6 +162,7 @@ export function createRemotes({ lobbyScene, runScene, player, run }) {
         r.fresh = true
       }
       setTag(r, p.username || 'Player')
+      r.tag.visible = sid !== focused
       if (r.look !== p.avatar) {
         r.look = p.avatar
         loadLook(r, p.avatar)
@@ -182,6 +185,7 @@ export function createRemotes({ lobbyScene, runScene, player, run }) {
       r.animator?.update(dt, { grounded: !p.air, speed: p.speed, verticalVelocity: p.air ? 1 : 0, turn: 0 })
     })
     for (const sid of others.keys()) if (!seen.has(sid)) drop(sid)
+    focused = ''
   }
 
   return {
@@ -189,6 +193,12 @@ export function createRemotes({ lobbyScene, runScene, player, run }) {
     // The party this player rides with ('' when back in the lobby).
     setParty(id) {
       party = id || ''
+    },
+    // A teammate as drawn in the wagon ({ pos, yaw }, eased), or null (spectating camera).
+    view(sid) {
+      focused = sid
+      const r = others.get(sid)
+      return r && r.group.parent ? { pos: r.pos, yaw: r.yaw } : null
     },
     // Number of others drawn right now.
     get count() {

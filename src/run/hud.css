@@ -425,86 +425,436 @@
     transform: translate(-50%, -24px);
   }
 }
-.run-over {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: calc(var(--safe-t) + 16px) calc(var(--safe-r) + 16px) calc(var(--safe-b) + 16px) calc(var(--safe-l) + 16px);
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity 1.2s ease, visibility 0s 1.2s;
-}
-.run-over.on {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-  transition: opacity 1.2s ease 0.4s;
-}
-.run-over .panel {
-  width: min(92vw, 440px);
-  max-height: 100%;
-  overflow: auto;
-  text-align: center;
-  color: #e9dfc0;
-}
-.run-over h2 {
-  margin: 0;
-  font-family: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
-  font-style: italic;
-  font-weight: 600;
-  font-size: clamp(30px, 6.5vh, 64px);
-  letter-spacing: 0.05em;
-  text-shadow: 0 0 30px rgba(160, 0, 0, 0.55);
-}
-.run-over .sub {
-  margin: 0.4em 0 1.2em;
-  font-size: clamp(13px, 2vh, 17px);
-  letter-spacing: 0.2em;
-  text-transform: uppercase;
-  color: rgba(220, 200, 170, 0.75);
-}
-.run-over ul {
-  list-style: none;
-  margin: 0 auto 1.4em;
-  padding: 0;
-  display: grid;
-  gap: 0.45em;
-  font-size: clamp(14px, 2.1vh, 19px);
-  letter-spacing: 0.06em;
-}
-.run-over li {
-  display: flex;
-  justify-content: space-between;
-  gap: 1em;
-  padding: 0.45em 0.8em;
-  border-bottom: 1px solid rgba(233, 223, 192, 0.14);
-}
-.run-over li b {
-  font-weight: 500;
-  color: #ffd86a;
-}
-.run-over button {
-  min-height: 48px;
-  padding: 0 1.6em;
-  border: 1px solid rgba(233, 223, 192, 0.55);
-  border-radius: 4px;
-  background: rgba(30, 6, 6, 0.6);
-  color: #f2e6c4;
-  font: 500 clamp(14px, 2.1vh, 18px) 'Oswald', 'Arial Narrow', sans-serif;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-.run-over button:active {
-  background: rgba(120, 16, 16, 0.75);
-}
 .run-hud.ended .run-top,
 .run-hud.ended .run-keys,
 .run-hud.ended .run-touch,
 .run-hud.ended .run-dot,
-.run-hud.ended .run-reload {
+.run-hud.ended .run-reload,
+.run-hud.ended .run-spec,
+.run-hud.spectating .run-timer,
+.run-hud.spectating .run-hearts,
+.run-hud.spectating .run-keys,
+.run-hud.spectating .run-touch,
+.run-hud.spectating .run-dot,
+.run-hud.spectating .run-reload {
   display: none;
+}
+/* Spectating bar: bottom centre, arrows either side (44px+ targets). */
+.run-spec {
+  display: none;
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--safe-b) + clamp(14px, 4vh, 40px));
+  transform: translateX(-50%);
+  align-items: center;
+  gap: clamp(8px, 2vw, 18px);
+  max-width: calc(100vw - var(--safe-l) - var(--safe-r) - 24px);
+  pointer-events: auto;
+  touch-action: none;
+}
+.run-hud.spectating:not(.ended) .run-spec {
+  display: flex;
+}
+.run-spec div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  padding: 8px clamp(14px, 3vw, 28px);
+  border: 1px solid rgba(239, 230, 207, 0.25);
+  border-radius: 10px;
+  background: rgba(6, 4, 3, 0.62);
+  text-align: center;
+}
+.run-spec small {
+  font-size: clamp(11px, 1.5vmin, 13px);
+  letter-spacing: 0.28em;
+  color: #e3b04b;
+}
+.run-spec b {
+  max-width: 60vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 clamp(18px, 2.8vmin, 26px) 'Fredoka', system-ui, sans-serif;
+}
+.run-spec span {
+  font-size: clamp(11px, 1.5vmin, 13px);
+  color: rgba(239, 230, 207, 0.6);
+}
+.run-spec button {
+  visibility: hidden;
+  width: 48px;
+  height: 48px;
+  border: 1px solid rgba(239, 230, 207, 0.3);
+  border-radius: 50%;
+  background: rgba(6, 4, 3, 0.62);
+  color: #efe6cf;
+  font-size: 30px;
+  line-height: 1;
+  cursor: pointer;
+}
+.run-spec.many button {
+  visibility: visible;
+}
+
+/* --- Tutorial: the Conductor's box (bottom centre, after the reference) ------------ */
+.run-cond {
+  display: none;
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--safe-b) + clamp(10px, 4vh, 44px));
+  transform: translateX(-50%);
+  width: min(760px, calc(100vw - var(--safe-l) - var(--safe-r) - 24px));
+  min-height: clamp(84px, 14vh, 136px);
+  align-items: center;
+  gap: clamp(10px, 1.6vw, 20px);
+  padding: clamp(8px, 1.2vh, 12px) clamp(12px, 1.8vw, 22px);
+  border: 1px solid rgba(201, 170, 110, 0.55);
+  border-radius: 8px;
+  background: rgba(14, 11, 8, 0.86);
+  box-shadow: 0 6px 26px rgba(0, 0, 0, 0.6);
+  font-family: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
+}
+.run-cond.on {
+  display: flex;
+}
+.run-cond.pop {
+  animation: run-cond-pop 0.35s ease;
+}
+@keyframes run-cond-pop {
+  0% {
+    border-color: rgba(255, 214, 130, 0.95);
+  }
+}
+.run-cond-face {
+  flex: none;
+  width: clamp(56px, 11vh, 112px);
+  height: clamp(56px, 11vh, 112px);
+  border-radius: 50%;
+  border: 2px solid #c9aa6e;
+  overflow: hidden;
+  background: #1b1a26;
+}
+.run-cond-face canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.run-cond-body {
+  flex: 1;
+  min-width: 0;
+  align-self: flex-start;
+}
+.run-cond-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.run-cond-head b {
+  font-weight: 600;
+  font-size: clamp(17px, 2.6vh, 26px);
+  color: #e3a63e;
+}
+.run-cond-car {
+  font-size: clamp(14px, 2vh, 20px);
+  color: rgba(225, 215, 190, 0.55);
+  white-space: nowrap;
+}
+.run-cond-text {
+  margin: 0.15em 0 0;
+  font-size: clamp(16px, 2.5vh, 25px);
+  line-height: 1.25;
+  color: #ece3cc;
+  min-height: 2.5em;
+}
+/* Touch (the thumbs own the bottom corners) and narrow screens (the key hints): the box goes
+   under the timer and hearts. */
+@media (max-width: 899px) {
+  .run-cond {
+    bottom: auto;
+    top: calc(var(--safe-t) + clamp(92px, 13vh, 124px));
+    min-height: 0;
+  }
+  .run-cond-face {
+    width: clamp(44px, 8vmin, 64px);
+    height: clamp(44px, 8vmin, 64px);
+  }
+  .run-cond-text {
+    font-size: clamp(14px, 2.3vmin, 19px);
+    min-height: 0;
+  }
+}
+.touch-ui .run-cond {
+  bottom: auto;
+  top: calc(var(--safe-t) + clamp(92px, 13vh, 124px));
+  width: min(620px, calc(100vw - var(--safe-l) - var(--safe-r) - 16px));
+  min-height: 0;
+}
+.touch-ui .run-cond-face {
+  width: clamp(44px, 8vmin, 64px);
+  height: clamp(44px, 8vmin, 64px);
+}
+.touch-ui .run-cond-text {
+  font-size: clamp(14px, 2.3vmin, 19px);
+  min-height: 0;
+}
+.run-hud.ended .run-cond {
+  display: none;
+}
+
+/* --- Tutorial: Last Life band ---------------------------------------------------- */
+.run-lastlife {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 18%;
+  padding: clamp(10px, 2.4vh, 28px) 16px clamp(14px, 3vh, 34px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: rgba(10, 8, 6, 0.62);
+  text-align: center;
+  opacity: 0;
+  pointer-events: none;
+}
+.run-lastlife.on {
+  animation: run-lastlife 4.2s ease forwards;
+}
+@keyframes run-lastlife {
+  0% {
+    opacity: 0;
+  }
+  10%,
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.run-lastlife .tags {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0.6em;
+  font: 600 clamp(14px, 2.3vh, 24px) 'Fredoka', system-ui, sans-serif;
+  color: #2d4f8f;
+  text-shadow: 0 0 6px rgba(120, 160, 255, 0.25);
+}
+.run-lastlife .tags i {
+  width: 0.35em;
+  height: 0.35em;
+  border-radius: 50%;
+  background: #2d4f8f;
+}
+.run-lastlife h2 {
+  margin: 0;
+  font: 600 clamp(40px, 8.5vh, 96px) / 1 'Cormorant Garamond', Georgia, serif;
+  color: #e4545a;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8);
+}
+.run-lastlife hr {
+  width: min(420px, 60vw);
+  margin: clamp(8px, 1.6vh, 18px) 0;
+  border: 0;
+  border-top: 2px solid rgba(235, 225, 205, 0.75);
+}
+.run-lastlife .sub {
+  margin: 0;
+  font: 500 clamp(18px, 3.6vh, 40px) 'Cormorant Garamond', Georgia, serif;
+  color: #ece3cc;
+}
+
+/* --- Scanner: red corner brackets around the centre while reading someone ------- */
+.run-scanbox {
+  display: none;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(22vw, 38vh);
+  height: min(36vw, 56vh);
+  transform: translate(-50%, -50%);
+  --k: 0;
+}
+.run-scanbox.on {
+  display: block;
+}
+.run-scanbox i {
+  position: absolute;
+  width: 22%;
+  height: 16%;
+  border: 0 solid #ff3b2f;
+  filter: drop-shadow(0 0 3px rgba(255, 40, 30, 0.6));
+}
+.run-scanbox i:nth-child(1) {
+  left: 0;
+  top: 0;
+  border-width: 4px 0 0 4px;
+}
+.run-scanbox i:nth-child(2) {
+  right: 0;
+  top: 0;
+  border-width: 4px 4px 0 0;
+}
+.run-scanbox i:nth-child(3) {
+  left: 0;
+  bottom: 0;
+  border-width: 0 0 4px 4px;
+}
+.run-scanbox i:nth-child(4) {
+  right: 0;
+  bottom: 0;
+  border-width: 0 4px 4px 0;
+}
+.run-scanbox b {
+  position: absolute;
+  left: 22%;
+  right: 22%;
+  bottom: -14px;
+  height: 4px;
+  background: rgba(255, 59, 47, 0.25);
+}
+.run-scanbox b::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: #ff3b2f;
+  transform-origin: left;
+  transform: scaleX(var(--k));
+}
+.run-hud.ended .run-scanbox,
+.run-hud.spectating .run-scanbox {
+  display: none;
+}
+
+/* --- Streak pot (TRAIN.pot): the counter under the timer and the station stop ---------- */
+.run-pot {
+  display: none;
+  align-items: center;
+  gap: 0.35em;
+  font: 600 clamp(14px, 2vh, 19px) 'Fredoka', system-ui, sans-serif;
+  color: #ffd86a;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  font-variant-numeric: tabular-nums;
+}
+.run-pot.on {
+  display: flex;
+}
+.run-pot small {
+  font-size: 0.62em;
+  font-weight: 500;
+  letter-spacing: 0.24em;
+  color: rgba(255, 236, 190, 0.75);
+}
+.run-pot .coin,
+.run-stop .coin {
+  display: inline-block;
+  width: 0.85em;
+  height: 0.85em;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #ffe27a, #e7a91b 55%, #b07a0c);
+}
+.run-hud.spectating .run-pot {
+  display: none;
+}
+/* Bottom centre, between the thumbs on touch (like the spectating bar). */
+.run-stop {
+  box-sizing: border-box;
+  display: none;
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--safe-b) + clamp(14px, 4vh, 40px));
+  transform: translateX(-50%);
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(4px, 0.9vh, 8px);
+  width: min(440px, calc(100vw - var(--safe-l) - var(--safe-r) - 24px));
+  padding: clamp(10px, 1.8vh, 16px) clamp(14px, 3vw, 24px);
+  border: 1px solid rgba(255, 216, 106, 0.45);
+  border-radius: 12px;
+  background: rgba(6, 4, 3, 0.74);
+  text-align: center;
+  pointer-events: auto;
+  touch-action: none;
+}
+.run-stop.on {
+  display: flex;
+  animation: run-stop-in 0.4s ease-out;
+}
+@keyframes run-stop-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 16px);
+  }
+}
+.run-hud.ended .run-stop,
+.run-hud.spectating .run-stop {
+  display: none;
+}
+.run-stop small {
+  font-size: clamp(11px, 1.5vmin, 13px);
+  letter-spacing: 0.3em;
+  color: #e3b04b;
+}
+.run-stop-pot {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+  font: 600 clamp(26px, 4.4vmin, 40px) 'Fredoka', system-ui, sans-serif;
+  color: #ffd86a;
+  text-shadow: 0 0 16px rgba(255, 190, 60, 0.35);
+}
+.run-stop-cash {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5em;
+  min-height: 48px;
+  padding: 0 1.4em;
+  border: 0;
+  border-radius: 10px;
+  background: linear-gradient(#ffd86a, #e7a91b);
+  color: #2a1a02;
+  font: 600 clamp(16px, 2.4vmin, 20px) 'Fredoka', system-ui, sans-serif;
+  cursor: pointer;
+}
+.run-stop-cash kbd {
+  min-width: 1.6em;
+  height: 1.5em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  font-size: 0.85em;
+  border: 2px solid rgba(42, 26, 2, 0.7);
+  border-radius: 4px;
+}
+.touch-ui .run-stop-cash kbd {
+  display: none;
+}
+.run-stop-note {
+  margin: 0;
+  font-size: clamp(12px, 1.7vmin, 14px);
+  line-height: 1.35;
+  color: rgba(239, 230, 207, 0.75);
+}
+.run-stop-note span {
+  color: #ffd86a;
+  font-weight: 600;
+}
+/* Narrow screens (key hints at the bottom) and touch (thumbs): under the timer and pot. */
+@media (max-width: 899px) {
+  .run-stop {
+    bottom: auto;
+    top: calc(var(--safe-t) + clamp(100px, 14vh, 132px));
+  }
+}
+.touch-ui .run-stop {
+  bottom: auto;
+  top: calc(var(--safe-t) + clamp(100px, 14vh, 132px));
 }

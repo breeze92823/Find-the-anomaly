@@ -981,3 +981,176 @@ export function paintCab(w = 128, h = 176) {
   g.fillRect(vx - 18, h * 0.62, 36, h * 0.38)
   return c
 }
+
+// The Conductor's portrait for the tutorial's dialogue box: a pale young conductor with dark
+// bobbed hair, a navy peaked cap with a gold badge, a dark coat and a red tie, on a dusk backdrop.
+export function paintConductor(size = 256) {
+  const c = cv(size)
+  const g = c.getContext('2d')
+  const s = size / 256
+  g.scale(s, s)
+  const bg = g.createRadialGradient(128, 110, 20, 128, 128, 150)
+  bg.addColorStop(0, '#5a5878')
+  bg.addColorStop(1, '#1b1a26')
+  g.fillStyle = bg
+  g.fillRect(0, 0, 256, 256)
+  // Coat and shoulders.
+  g.fillStyle = '#1c2034'
+  g.beginPath()
+  g.moveTo(28, 256)
+  g.quadraticCurveTo(40, 196, 92, 184)
+  g.lineTo(164, 184)
+  g.quadraticCurveTo(216, 196, 228, 256)
+  g.fill()
+  // Collar, shirt and tie.
+  g.fillStyle = '#e9e6ea'
+  g.beginPath()
+  g.moveTo(104, 184)
+  g.lineTo(128, 226)
+  g.lineTo(152, 184)
+  g.fill()
+  g.fillStyle = '#a3182a'
+  g.beginPath()
+  g.moveTo(122, 196)
+  g.lineTo(134, 196)
+  g.lineTo(138, 240)
+  g.lineTo(128, 252)
+  g.lineTo(118, 240)
+  g.fill()
+  // Neck and face.
+  g.fillStyle = '#e6dcdc'
+  g.fillRect(114, 160, 28, 30)
+  g.beginPath()
+  g.ellipse(128, 128, 44, 50, 0, 0, Math.PI * 2)
+  g.fill()
+  // Hair: a dark bob framing the face, a fringe under the cap.
+  g.fillStyle = '#1a1620'
+  g.beginPath()
+  g.moveTo(80, 92)
+  g.quadraticCurveTo(64, 150, 78, 188)
+  g.lineTo(98, 184)
+  g.quadraticCurveTo(88, 140, 98, 104)
+  g.closePath()
+  g.fill()
+  g.beginPath()
+  g.moveTo(176, 92)
+  g.quadraticCurveTo(192, 150, 178, 188)
+  g.lineTo(158, 184)
+  g.quadraticCurveTo(168, 140, 158, 104)
+  g.closePath()
+  g.fill()
+  g.beginPath()
+  g.moveTo(84, 96)
+  g.lineTo(172, 96)
+  g.lineTo(166, 118)
+  g.lineTo(150, 108)
+  g.lineTo(138, 122)
+  g.lineTo(124, 108)
+  g.lineTo(110, 122)
+  g.lineTo(98, 110)
+  g.lineTo(88, 122)
+  g.closePath()
+  g.fill()
+  // Eyes (tired, half-lidded) and a small mouth.
+  for (const x of [110, 146]) {
+    g.fillStyle = '#ffffff'
+    g.beginPath()
+    g.ellipse(x, 140, 9, 6, 0, 0, Math.PI * 2)
+    g.fill()
+    g.fillStyle = '#4b2d5e'
+    g.beginPath()
+    g.arc(x, 141, 5, 0, Math.PI * 2)
+    g.fill()
+    g.fillStyle = '#1a1620'
+    g.fillRect(x - 10, 133, 20, 4)
+  }
+  g.strokeStyle = '#9b6f72'
+  g.lineWidth = 2
+  g.beginPath()
+  g.moveTo(122, 166)
+  g.quadraticCurveTo(128, 169, 134, 166)
+  g.stroke()
+  // The peaked cap: crown, band, peak, gold badge.
+  g.fillStyle = '#25305a'
+  g.beginPath()
+  g.moveTo(70, 82)
+  g.quadraticCurveTo(128, 30, 192, 76)
+  g.lineTo(184, 98)
+  g.lineTo(74, 98)
+  g.closePath()
+  g.fill()
+  g.fillStyle = '#141a33'
+  g.fillRect(74, 88, 110, 12)
+  g.fillStyle = '#0c0f1e'
+  g.beginPath()
+  g.moveTo(70, 98)
+  g.quadraticCurveTo(122, 116, 176, 100)
+  g.lineTo(184, 98)
+  g.quadraticCurveTo(124, 124, 66, 102)
+  g.closePath()
+  g.fill()
+  g.fillStyle = '#d9b24a'
+  g.beginPath()
+  g.arc(128, 74, 7, 0, Math.PI * 2)
+  g.fill()
+  return c
+}
+
+// The handheld scanner's screen. state: 'idle' | 'scan' (k 0..1 progress) | 'human' | 'monster'.
+export function paintScanScreen(c, state, k = 0) {
+  const g = c.getContext('2d')
+  const w = c.width
+  const h = c.height
+  const red = state === 'monster'
+  const ink = red ? '#ff4a3a' : state === 'scan' ? '#ffb347' : '#5dff8a'
+  g.fillStyle = red ? '#2a0605' : '#041a0b'
+  g.fillRect(0, 0, w, h)
+  // Scanlines.
+  g.fillStyle = 'rgba(0,0,0,0.35)'
+  for (let y = 0; y < h; y += 4) g.fillRect(0, y, w, 1)
+  // Corner brackets.
+  g.strokeStyle = ink
+  g.lineWidth = 5
+  const m = 16
+  const l = 26
+  for (const [x, y, dx, dy] of [[m, m, 1, 1], [w - m, m, -1, 1], [m, h - m, 1, -1], [w - m, h - m, -1, -1]]) {
+    g.beginPath()
+    g.moveTo(x, y + dy * l)
+    g.lineTo(x, y)
+    g.lineTo(x + dx * l, y)
+    g.stroke()
+  }
+  g.fillStyle = ink
+  g.textAlign = 'center'
+  g.textBaseline = 'middle'
+  if (state === 'human') {
+    g.font = 'bold 46px Oswald, Impact, sans-serif'
+    g.fillText('HUMAN', w / 2, h / 2 - 12)
+    g.font = '20px Oswald, Impact, sans-serif'
+    g.fillText('SUBJECT IS NORMAL', w / 2, h / 2 + 28)
+  } else if (red) {
+    g.font = 'bold 24px Oswald, Impact, sans-serif'
+    g.fillText('ANOMALY DETECTED', w / 2, 34)
+    // A body outline in glitchy bars.
+    g.globalAlpha = 0.75
+    for (let y = 52; y < h - 40; y += 6) {
+      const half = y < 80 ? 12 : y < 120 ? 34 : 22
+      g.fillRect(w / 2 - half + Math.sin(y * 1.7) * 4, y, half * 2, 3)
+    }
+    g.globalAlpha = 1
+    g.fillRect(28, h - 34, w - 56, 24)
+    g.fillStyle = '#2a0605'
+    g.font = 'bold 18px Oswald, Impact, sans-serif'
+    g.fillText('NOT HUMAN', w / 2, h - 22)
+  } else if (state === 'scan') {
+    g.font = 'bold 30px Oswald, Impact, sans-serif'
+    g.fillText('SCANNING', w / 2, h / 2 - 16)
+    g.strokeRect(40, h / 2 + 14, w - 80, 18)
+    g.fillRect(44, h / 2 + 18, (w - 88) * Math.max(0, Math.min(1, k)), 10)
+  } else {
+    g.font = 'bold 26px Oswald, Impact, sans-serif'
+    g.fillText('READY', w / 2, h / 2 - 12)
+    g.font = '17px Oswald, Impact, sans-serif'
+    g.fillText('HOLD ON A PASSENGER', w / 2, h / 2 + 22)
+  }
+}

@@ -27,6 +27,7 @@ function fresh() {
     conductorBundle: false,
     index: [], // anomaly ids found (run/anomalies.js)
     cleared: [], // wagon numbers cleared at least once (first-clear bonus)
+    tutorial: '', // the new-player guide: '' = offer the tutorial, 'done' = finished it, 'skipped'
   }
 }
 
@@ -105,11 +106,26 @@ export function stat(key, n = 1) {
   save.stats[key] = (save.stats[key] || 0) + n
   commit()
 }
+export function setStat(key, value) {
+  if ((save.stats[key] || 0) === value) return
+  save.stats[key] = value
+  commit()
+}
 export function best(key, value) {
   if (value <= (save.stats[key] || 0)) return false
   save.stats[key] = value
   commit()
   return true
+}
+
+// The new-player guide (guide.js): offered while the player has neither finished nor skipped the
+// tutorial, and has never ridden a real train (accounts from before the guide have).
+export const tutorialPending = () => !save.tutorial && !(save.stats.played > 0) && !(save.stats.tutorials > 0)
+// 'done' | 'skipped'; finishing it later turns a skip into 'done', nothing undoes 'done'.
+export function setTutorial(state) {
+  if (save.tutorial === 'done' || save.tutorial === state) return
+  save.tutorial = state
+  commit()
 }
 
 export function flag(key, value = true) {

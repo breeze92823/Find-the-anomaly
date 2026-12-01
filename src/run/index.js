@@ -12,6 +12,8 @@ import { Color, DirectionalLight, Fog, HemisphereLight, PMREMGenerator, PointLig
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { AUDIO, TRAIN, WAGON } from '../config.js'
 import * as audio from '../audio.js'
+import * as store from '../store.js'
+import * as bloxity from '../bloxity.js'
 import { neonColor } from '../propkit.js'
 import { createGame } from './game.js'
 import { camFx, getPitch, getYaw } from '../camera.js'
@@ -21,10 +23,21 @@ import { buildWagon } from './wagon.js'
 import { createPassengers } from './passengers.js'
 import { createRunFx } from './fx.js'
 import { createViewmodel } from './viewmodel.js'
+import { createScanner } from './scanner.js'
 import { createRunHud } from './hud.js'
 import { createDressing } from './dressing.js'
+import { createBoarding, createResults } from './screens.js'
 
-// team: { onWagon(i), onKill(wagon, index) } -> the party's network layer (party.js); null = solo.
+// team -> the party's network layer (main.js; every call is safe offline):
+//   onWagon(i), onKill(wagon, index), onStatus(status) (runStatus), onRideAgain(opts),
+//   members() -> [{ sid, name, pfp, status, again, wagon, me }] of this party on the run, or null
+//   offline / no party; view(sid) -> { pos, yaw } of a teammate drawn in the wagon (remotes.js).
+//
+// A run, start to end: enter(opts) puts the player in the car behind the boarding screen; the hunt
+// starts once every teammate has loaded (TRAIN.boarding). Out (a wrong shot outside the tutorial)
+// with a teammate still hunting = spectating: the camera rides behind them. The end shows the
+// results screen: Ride Again (every teammate votes; solo restarts at once), Back to Station
+// (countdown), Revive (solo, Coins).
 export function createRun({ renderer, camera, preset, player, teleport, hud, postfx, setSpeeds, onExit, team = null }) {
   const O = WAGON.origin
   const Lt = WAGON.light
@@ -115,6 +128,7 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
     state.next.sparks = Math.min(state.next.sparks, m.sparks[1])
   }
   const vm = createViewmodel(camera)
+  const scanner = createScanner(camera)
   vm.root.visible = false
 
   const state = {
@@ -139,25 +153,58 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
     curveT: 0,
     flickerT: 0,
     arcT: 0,
+    opts: null, // this run's options (enter): ride again / revive reuse them
+    boarding: -1, // s on the boarding screen (-1 = not boarding)
+    sentReady: false,
+    spectating: false,
+    watch: '', // sid of the teammate being watched
+    ended: false,
+    leaveIn: 0, // results screen countdown (s)
+    leaving: false,
+    // Scanner: held = LMB/RMB (or FIRE on touch) down while it is out; scanT s on scanWho;
+    // broke = no "not enough Coins" hint again until then; verdictUntil = the screen shows its
+    // last reading until then; car = the car it is in; revivePrice = the results screen's Revive.
+    scanHeld: false,
+    scanT: 0,
+    scanWho: null,
+    broke: 0,
+    verdictUntil: 0,
+    car: '',
+    revivePrice: 0,
   }
 
   const runHud = createRunHud({
-    fire: () => shoot(),
+    fire: () => (scanner.out ? (state.scanHeld = true) : shoot()),
+    fireUp: () => (state.scanHeld = false),
     aim: (on) => (state.aimTouch = on),
     crouch: (on) => (state.crouch = on),
     ping: () => ping(),
     scan: () => scan(),
     sprint: (on) => setTouchSprint(on),
+    spectate: (dir) => cycleWatch(dir),
+    cashOut: () => cashOut(),
+  })
+  const boarding = createBoarding()
+  const results = createResults({
+    rideAgain: () => rideAgain(),
+    leave: () => leave(),
+    revive: () => revive(),
   })
 
   // Mouse: LMB shoots (once the cursor is captured), RMB holds aim.
+  // With the scanner out both buttons hold a scan instead.
   window.addEventListener('pointerdown', (e) => {
     if (!state.active || e.pointerType !== 'mouse') return
+    if (scanner.out) {
+      if ((e.button === 0 && isLocked() && e.target === renderer.domElement) || e.button === 2) state.scanHeld = true
+      return
+    }
     if (e.button === 0 && isLocked() && e.target === renderer.domElement) shoot()
     if (e.button === 2) state.aimMouse = true
   })
   window.addEventListener('pointerup', (e) => {
     if (e.button === 2) state.aimMouse = false
+    if (e.pointerType === 'mouse' && (e.button === 0 || e.button === 2)) state.scanHeld = false
   })
 
   // --- Actions ------------------------------------------------------------------------
@@ -184,7 +231,7 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
   }
 
   function shoot() {
-    if (!state.active || !game.canShoot()) return
+    if (!state.active || state.spectating || state.ended || !game.canShoot()) return
     if (!vm.fire()) return
     audio.gunshot()
     fx.smoke(vm.muzzle(tmp))
@@ -207,11 +254,85 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
     audio.ping()
   }
 
+  // Q / SCAN: takes the scanner out or puts it away. Free in the tutorial; on a real ride every
+  // reading is paid (Coins only, game.scanPrice(): about 4x what the wagon pays), so it is a last
+  // resort. Taking it out is free and names the price.
+  const carKey = () => `${game.state.wagon}:${game.state.retry}`
   function scan() {
-    if (!state.active) return
+    if (!state.active || state.spectating || state.ended || state.boarding >= 0) return
+    if (scanner.out) return void putScannerAway()
+    if (!game.tutorial) {
+      const price = game.scanPrice()
+      runHud.hint(store.save.coins >= price ? `Scanner: ${price} Coins per reading. Hold on a passenger to scan.` : `Each reading costs ${price} Coins. You have ${store.save.coins}.`, 3.5)
+    }
+    scanner.show(true)
+    state.scanT = 0
+    state.scanWho = null
+    state.aimMouse = state.aimTouch = false
     fx.scan(player.position.z - O.z)
     audio.scan()
-    hud.toast(`Scanner sweep · anomaly readout arrives next phase`)
+  }
+  function putScannerAway() {
+    scanner.show(false)
+    state.scanHeld = false
+    state.scanT = 0
+    state.scanWho = null
+    runHud.scanning(-1)
+  }
+  // Per frame while the scanner is out: hold on one passenger for WAGON.scanTime to read them.
+  function scanStep(dt) {
+    const reading = state.scanHeld && game.canShoot() && !state.spectating && !state.ended
+    let who = null
+    if (reading) {
+      const hit = aimHit(14)
+      who = hit ? passengers.owner(hit.object) : null
+    }
+    if (!who) {
+      state.scanT = 0
+      state.scanWho = null
+      runHud.scanning(-1)
+      if (state.clock > state.verdictUntil) scanner.screen('idle')
+      return
+    }
+    // Off the tutorial a reading costs Coins: no reading starts without them.
+    const price = game.tutorial ? 0 : game.scanPrice()
+    if (price > store.save.coins) {
+      state.scanT = 0
+      state.scanWho = null
+      runHud.scanning(-1)
+      if (state.clock > state.broke) {
+        state.broke = state.clock + 3
+        audio.error?.()
+        runHud.hint(`Not enough Coins to scan (${price}). You have ${store.save.coins}.`, 3)
+      }
+      return
+    }
+    if (who !== state.scanWho) {
+      state.scanWho = who
+      state.scanT = 0
+    }
+    state.scanT += dt
+    const k = state.scanT / WAGON.scanTime
+    runHud.scanning(k)
+    scanner.screen('scan', k)
+    if (k < 1) return
+    if (price) {
+      store.spend(price)
+      audio.coins(2)
+      runHud.hint(`-${price} Coins`, 1.5)
+    }
+    // Read: the passenger glows, the screen says what they are.
+    const monster = !!who.monster
+    scanner.mark(who, monster, state.clock)
+    scanner.screen(monster ? 'monster' : 'human')
+    state.verdictUntil = state.clock + 2.5
+    state.scanHeld = false
+    state.scanT = 0
+    state.scanWho = null
+    runHud.scanning(-1)
+    if (monster) audio.stinger('swell')
+    else audio.ping()
+    game.scanned(monster)
   }
 
   // --- Enter / exit -------------------------------------------------------------------
@@ -221,14 +342,22 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
     state.lastZ = player.position.z
   }
 
-  // startAt: 1-based wagon to start the run at (TRAIN.checkpoint once unlocked); the rest are the
-  // party's run options for game.start (difficulty, endless, seed, size, friends).
-  function enter({ startAt = 1, ...opts } = {}) {
+  // opts: startAt (1-based wagon to start at: TRAIN.checkpoint once unlocked) and the party's run
+  // options for game.start (difficulty, endless, seed, size, friends, bay, partyId). The hunt
+  // itself starts from the boarding screen (begin) once the whole party has loaded.
+  function enter(opts = {}) {
+    const again = state.active // ride again: already in the car
+    state.opts = { startAt: 1, ...opts }
     state.active = true
     state.power = 1
     state.crouch = false
     state.aimTouch = state.aimMouse = false
-    state.prevMode = getMode()
+    state.spectating = state.ended = state.leaving = false
+    state.watch = ''
+    state.boarding = 0
+    state.sentReady = false
+    if (again) game.stop()
+    else state.prevMode = getMode()
     lockMode('player')
     startPos()
     state.lastX = player.position.x
@@ -236,18 +365,173 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
     scene.add(camera)
     vm.reset()
     vm.root.visible = true
+    scanner.reset()
+    state.car = ''
+    state.scanHeld = false
+    state.broke = state.verdictUntil = 0
     renderer.toneMappingExposure = Lt.exposure
     setSpeeds(WAGON.walkSpeed, WAGON.sprintSpeed)
-    audio.enterRide()
+    if (!again) audio.enterRide()
     runHud.show(true)
+    runHud.ended(false)
+    runHud.spectating(null)
     runHud.reloading(false)
+    results.hide()
+    boarding.show({ bay: opts.bay, difficulty: opts.difficulty })
+    boarding.update(boardingList())
+  }
+
+  // --- Boarding --------------------------------------------------------------------------
+  // Who is on this ride and whether they have loaded: the party from the room, or just me.
+  function boardingList() {
+    const list = team?.members?.()
+    if (list?.length) return list.map((m) => ({ name: m.name, pfp: m.pfp, me: m.me, ready: m.status !== 'loading' && m.status !== '' }))
+    return [{ name: bloxity.displayName?.() || 'You', pfp: bloxity.getPfp?.() || '', me: true, ready: state.sentReady }]
+  }
+  function boardingStep(dt) {
+    state.boarding += dt
+    // A couple of frames in the car (shaders compiled, riders built): this player is ready.
+    if (!state.sentReady && state.boarding > 0.4) {
+      state.sentReady = true
+      team?.onStatus?.('ready')
+    }
+    const list = boardingList()
+    boarding.update(list)
+    const B = TRAIN.boarding
+    const allIn = state.sentReady && list.every((m) => m.ready)
+    if ((allIn && state.boarding >= B.minShow) || state.boarding >= B.maxWait) begin()
+  }
+  function begin() {
+    state.boarding = -1
+    boarding.hide()
+    const { startAt = 1, ...opts } = state.opts
     game.start(Math.max(0, startAt - 1), opts)
+  }
+
+  // --- Out: spectating a teammate ---------------------------------------------------------
+  const hunting = (m) => !m.me && (m.status === 'ready' || m.status === 'loading')
+  const teamAlive = () => (team?.members?.() ?? []).filter(hunting).length
+  function cycleWatch(dir) {
+    const list = (team?.members?.() ?? []).filter(hunting)
+    if (!list.length) return
+    const i = list.findIndex((m) => m.sid === state.watch)
+    state.watch = list[(i + dir + list.length) % list.length].sid
+  }
+  const chase = new Vector3()
+  const look = new Vector3()
+  function spectateStep() {
+    const list = (team?.members?.() ?? []).filter(hunting)
+    if (!list.length) {
+      // Nobody of the team is hunting any more: their ending is ours.
+      const all = team?.members?.() ?? []
+      runHud.spectating(null)
+      state.spectating = false
+      const others = all.filter((m) => !m.me)
+      game.endSpectating(others.some((m) => m.status === 'won'), others.some((m) => m.status === 'cashed'))
+      return
+    }
+    let target = list.find((m) => m.sid === state.watch)
+    if (!target) {
+      target = list[0]
+      state.watch = target.sid
+    }
+    runHud.spectating(target.name, list.length > 1)
+    game.spectateWagon(target.wagon)
+    // Ride behind their shoulder, kept inside the car.
+    const v = team?.view?.(target.sid)
+    if (v) {
+      const fx = Math.sin(v.yaw)
+      const fz = Math.cos(v.yaw)
+      // Over the right shoulder, high enough to see past the head.
+      chase.set(v.pos.x - fx * 2.9 + fz * 0.55, v.pos.y + 2.45, v.pos.z - fz * 2.9 - fx * 0.55)
+      chase.x = Math.max(O.x - 1.15, Math.min(O.x + 1.15, chase.x))
+      chase.z = Math.max(O.z - L / 2 + 0.6, Math.min(O.z + L / 2 - 0.6, chase.z))
+      look.set(v.pos.x + fx * 4, v.pos.y + 1.1, v.pos.z + fz * 4)
+    } else {
+      // Not drawn yet (their car is still being dressed): a view down the car from the back.
+      chase.set(O.x, O.y + 2.1, O.z + L / 2 - 0.8)
+      look.set(O.x, O.y + 1.2, O.z)
+    }
+    camera.position.copy(chase)
+    camera.lookAt(look)
+    camera.updateMatrixWorld()
+  }
+
+  // --- The end: results, ride again, revive, back to the station ----------------------------
+  function showResults(summary) {
+    state.ended = true
+    state.spectating = false
+    state.leaveIn = TRAIN.results.leaveIn
+    state.revivePrice = summary.revivePrice ?? 0
+    vm.root.visible = false
+    putScannerAway()
+    runHud.spectating(null)
+    runHud.ended(true)
+    // Let the last scare land before the card comes up.
+    setTimeout(() => {
+      if (!state.ended || !state.active) return
+      results.show(summary)
+      rideCount()
+      results.setCountdown(state.leaveIn)
+    }, summary.result === 'won' ? 400 : 900)
+  }
+  function rideCount() {
+    const list = team?.members?.()
+    if (list?.length > 1) results.setRide(list.filter((m) => m.again).length, list.length)
+    else results.setRide(0, 1)
+  }
+  function rideAgain() {
+    const o = state.opts
+    const list = team?.members?.()
+    if (list?.length > 1 && o.partyId) {
+      // The server boards everyone again (new party id + seed) once all of them have voted.
+      team.onRideAgain?.({ bay: o.bay ?? 0, difficulty: o.difficulty, endless: !!o.endless, friendsOnly: (o.friends | 0) > 0, startAt: o.startAt ?? 1 })
+      return
+    }
+    // Solo (or offline): straight back on, a new train.
+    if (o.partyId && team?.members?.()) team.onRideAgain?.({ bay: o.bay ?? 0, difficulty: o.difficulty, endless: !!o.endless, friendsOnly: false, startAt: o.startAt ?? 1 })
+    else enter({ ...o, seed: 0 })
+  }
+  function revive() {
+    const price = state.revivePrice
+    if (!state.ended || !price || !store.spend(price)) return false
+    if (!game.revive()) {
+      store.addCoins(price) // could not revive after all: give the Coins back
+      return false
+    }
+    audio.coins(4)
+    state.ended = false
+    vm.root.visible = true
+    vm.reset()
+    runHud.ended(false)
+    return true
+  }
+  // Station stop: bank the streak pot and step off (game.js ends the run -> results).
+  function cashOut() {
+    if (!state.active || state.ended || state.spectating || state.boarding >= 0) return false
+    return game.cashOut()
+  }
+  function leave() {
+    if (state.leaving) return
+    state.leaving = true
+    results.hide()
+    hud.fade(true)
+    setTimeout(() => {
+      exit()
+      hud.fade(false)
+    }, 700)
   }
 
   function exit() {
     state.active = false
+    state.boarding = -1
+    state.ended = state.spectating = false
+    boarding.hide()
+    results.hide()
     game.stop()
     vm.root.visible = false
+    scanner.reset()
+    runHud.scanning(-1)
     scene.remove(camera)
     camFx.fovMul = 1
     camFx.roll = camFx.dx = camFx.dy = camFx.yaw = camFx.pitch = 0
@@ -272,13 +556,17 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
     setMood,
     onWagon: (i) => team?.onWagon?.(i),
     onTeamKill: (w, i) => team?.onKill?.(w, i),
-    onLeave: () => {
-      hud.fade(true)
-      setTimeout(() => {
-        exit()
-        hud.fade(false)
-      }, 700)
+    teamAlive,
+    onStatus: (st) => team?.onStatus?.(st),
+    onOut: () => {
+      state.spectating = true
+      state.watch = ''
+      vm.root.visible = false
+      putScannerAway()
+      state.aimTouch = state.aimMouse = state.crouch = false
+      hud.toast('You are out. Watch your team.')
     },
+    onEnd: (summary) => showResults(summary),
   })
 
   // --- Per frame ----------------------------------------------------------------------
@@ -291,6 +579,13 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
   function update(dt) {
     if (!state.active) return
     const t = (state.clock += dt)
+    if (state.boarding >= 0) boardingStep(dt)
+    if (state.ended) {
+      rideCount()
+      state.leaveIn -= dt
+      if (results.open) results.setCountdown(state.leaveIn)
+      if (state.leaveIn <= 0) leave()
+    }
     const R = WAGON.ride
 
     // Speed drifts between min and max; a curve now and then slows it a little.
@@ -370,6 +665,16 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
     setSpeeds(state.crouch ? WAGON.crouchSpeed : WAGON.walkSpeed, state.crouch ? WAGON.crouchSpeed : WAGON.sprintSpeed)
 
     passengers.update(dt, sway, jolt, game.ctx)
+
+    // Scanner: a new car (or a re-dressed one) drops the old readings.
+    const car = carKey()
+    if (car !== state.car) {
+      state.car = car
+      scanner.clearMarks()
+    }
+    if (scanner.out) scanStep(dt)
+    scanner.update(dt, t)
+    runHud.keys(scanner.out, game.tutorial ? 0 : game.scanPrice())
 
     // Footsteps on the runner.
     const dx = player.position.x - state.lastX
@@ -490,6 +795,7 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
       arc.intensity = state.arcT > 0 ? 14 * (0.3 + 0.7 * rnd()) * (state.arcT / 0.45) : 0
     }
 
+    if (state.spectating) spectateStep()
     fx.update(dt)
     audio.setListener(camera)
   }
@@ -502,6 +808,11 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
     enter,
     exit,
     update,
+    // The server boarded this party again (Ride Again): a new train, same car.
+    reboard: (opts) => state.active && enter(opts),
+    get spectating() {
+      return state.spectating
+    },
     teamKill: (wagonIndex, index, from) => state.active && game.teamKill(wagonIndex, index, from),
     get wagonIndex() {
       return game.state.wagon
@@ -510,6 +821,7 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
     shoot,
     ping,
     scan,
+    cashOut: () => cashOut(),
     toggleCrouch() {
       if (state.active) state.crouch = !state.crouch
     },

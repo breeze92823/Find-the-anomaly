@@ -12,8 +12,9 @@ import { createLobby } from './lobby/index.js'
 import { createHud } from './hud.js'
 import * as audio from './audio.js'
 import * as store from './store.js'
-import { initNet, netSend, onRoom } from './net.js'
+import { initNet, net, netSend, onRoom } from './net.js'
 import { createParty } from './party.js'
+import { createGuide } from './guide.js'
 import { createPartyUi } from './partyui.js'
 import { createRemotes } from './remotes.js'
 import { createPostFx } from './postfx.js'
@@ -114,6 +115,19 @@ function useScene(next) {
 }
 let remotes = null
 let party = null
+let myParty = '' // party id of the ride this player is on ('' in the lobby)
+// This party's riders from the room roster (boarding screen, spectating, ride-again votes); null
+// offline or outside a party.
+function teamMembers() {
+  const room = net.room
+  if (!room?.state?.players || !myParty) return null
+  const out = []
+  room.state.players.forEach((p, sid) => {
+    if (p.party !== myParty || p.scene !== 'run' || p.away) return
+    out.push({ sid, name: p.username || 'Player', pfp: p.pfp || '', status: p.run || '', again: !!p.again, wagon: p.wagon | 0, me: sid === room.sessionId })
+  })
+  return out
+}
 run = createRun({
   renderer,
   camera,
@@ -128,11 +142,16 @@ run = createRun({
   team: {
     onWagon: (i) => netSend('runState', { wagon: i }),
     onKill: (wagonIndex, index) => netSend('team', { type: 'kill', wagon: wagonIndex, index }),
+    onStatus: (status) => netSend('runStatus', { status }),
+    onRideAgain: (opts) => netSend('rideAgain', opts),
+    members: teamMembers,
+    view: (sid) => remotes?.view(sid) ?? null,
   },
   onExit: () => {
     useScene(scene)
     renderer.toneMappingExposure = lobbyExposure
     teleportTo(SPAWN.x, SPAWN.y, SPAWN.z, SPAWN_FACING)
+    myParty = ''
     remotes?.setParty('')
     party?.landed()
     lobby?.landed()
@@ -141,17 +160,26 @@ run = createRun({
 onRoom((room) => room?.onMessage('team', (m) => m?.type === 'kill' && run.teamKill(m.wagon, m.index, m.from)))
 
 // opts (party.js `board`): { bay, partyId, seed, difficulty, endless, startAt, size, friends, members }.
+const runOpts = (opts) => ({ startAt: opts.startAt ?? 1, difficulty: opts.difficulty, endless: opts.endless, seed: opts.seed, size: opts.size, friends: opts.friends, bay: opts.bay ?? 0, partyId: opts.partyId ?? '' })
 function boardTrain(opts = {}) {
   lobbyExposure = renderer.toneMappingExposure
   useScene(run.scene)
-  remotes?.setParty(opts.partyId ?? '')
-  run.enter({ startAt: opts.startAt ?? 1, difficulty: opts.difficulty, endless: opts.endless, seed: opts.seed, size: opts.size, friends: opts.friends })
-  if ((opts.members?.length ?? 0) > 1) setTimeout(() => hud.toast(`Riding with ${opts.members.filter((n) => n !== bloxity.displayName?.()).join(', ')}`), 2600)
+  myParty = opts.partyId ?? ''
+  remotes?.setParty(myParty)
+  run.enter(runOpts(opts))
   setTimeout(() => hud.fade(false), 250)
 }
+// Ride Again: the server boarded this party once more (new party id + seed), still in the car.
+function reboardTrain(opts = {}) {
+  if (!run.active) return
+  myParty = opts.partyId ?? ''
+  remotes?.setParty(myParty)
+  run.reboard(runOpts(opts))
+}
 const partyUi = createPartyUi()
-party = createParty({ hud, ui: partyUi, onBoard: (opts) => lobby.depart(opts.bay, () => boardTrain(opts)) })
+party = createParty({ hud, ui: partyUi, onBoard: (opts) => lobby.depart(opts.bay, () => boardTrain(opts)), onReboard: reboardTrain })
 lobby = createLobby({ scene, renderer, preset, hud, player, party, partyUi })
+const guide = createGuide({ party, hud })
 remotes = createRemotes({ lobbyScene: scene, runScene: run.scene, player, run })
 resize()
 initNet({
@@ -213,7 +241,7 @@ onModeChanged((mode) => {
   playerGroup.visible = mode !== 'player' // first person: you are the camera
 })
 onKey('KeyV', toggleMode)
-onKey('KeyE', () => lobby.interact())
+onKey('KeyE', () => (run.active ? run.cashOut() : lobby.interact())) // run: cash out at a station stop
 onKey('KeyF', () => run.ping())
 onKey('KeyC', () => run.toggleCrouch())
 onKey('KeyQ', () => run.scan())
@@ -246,7 +274,10 @@ renderer.setAnimationLoop(() => {
 
   updateCamera(camera, dt)
   if (run.active) run.update(dt)
-  else lobby.update(dt, camera)
+  else {
+    lobby.update(dt, camera)
+    guide.update(dt, !shownLoading && !partyUi.isOpen())
+  }
   remotes.update(dt) // the other real players (lobby: everyone; run: own party on this wagon)
   postfx.render()
 
