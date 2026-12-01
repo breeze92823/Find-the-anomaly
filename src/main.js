@@ -1,5 +1,6 @@
 import { ACESFilmicToneMapping, Clock, Group, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, WebGLRenderer } from 'three'
-import { AD_REWARD, ADAPTIVE_RES, CAMERA, ECONOMY, graphicsPreset, PHYSICS, RENDER, SPAWN, SPAWN_FACING } from './config.js'
+import { createAdaptiveQuality } from './perf.js'
+import { AD_REWARD, CAMERA, ECONOMY, graphicsPreset, PHYSICS, RENDER, SPAWN, SPAWN_FACING } from './config.js'
 import * as bloxity from './bloxity.js'
 import { install as installInput, onKey } from './input.js'
 import { installTouch } from './touch.js'
@@ -38,14 +39,13 @@ function applySetting(key, value) {
   else if (key === 'graphics_quality' && renderer) {
     const next = graphicsPreset(value)
     renderer.shadowMap.enabled = next.shadows
-    maxDpr = Math.min(window.devicePixelRatio, next.dpr)
-    adaptFloor = Math.min(ADAPTIVE_RES.minDpr, maxDpr)
-    renderer.setPixelRatio(maxDpr)
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, next.dpr))
     lobby?.setShadows(next)
     run?.setQuality(next)
     postfx?.configure(next)
     setNeonBloom(next.bloom)
-    postfx?.setSize(window.innerWidth, window.innerHeight)
+    resize()
+    quality?.reset(next)
   }
 }
 bloxity.onSetting(applySetting)
@@ -53,14 +53,16 @@ bloxity.init()
 
 // --- Renderer ---------------------------------------------------------------
 const preset = graphicsPreset(bloxity.settings.graphics_quality)
-renderer = new WebGLRenderer({ antialias: preset.antialias, powerPreference: 'high-performance' })
+// With bloom on, the composer renders into its own 4x MSAA target and only copies a finished
+// image to the canvas, so an antialiased canvas would be a second, wasted full-screen MSAA
+// buffer (memory + a resolve every frame). Same edges, less GPU work.
+renderer = new WebGLRenderer({ antialias: preset.antialias && !preset.bloom, powerPreference: 'high-performance', stencil: false })
 renderer.outputColorSpace = SRGBColorSpace
 renderer.toneMapping = ACESFilmicToneMapping
 renderer.toneMappingExposure = RENDER.exposure
 renderer.shadowMap.enabled = preset.shadows
 renderer.shadowMap.type = PCFSoftShadowMap
-let maxDpr = Math.min(window.devicePixelRatio, preset.dpr) // the preset's; adaptive resolution stays under it
-renderer.setPixelRatio(maxDpr)
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, preset.dpr)) // fixed: adaptive quality never lowers it
 document.body.appendChild(renderer.domElement)
 installInput(() => bloxity.showMenu(), renderer.domElement) // Esc opens the portal menu
 
@@ -68,6 +70,7 @@ const scene = new Scene()
 const camera = new PerspectiveCamera(CAMERA.fov, 1, CAMERA.near, CAMERA.far)
 postfx = createPostFx(renderer, scene, camera)
 postfx.configure(preset)
+const quality = createAdaptiveQuality({ renderer, postfx, setNeonBloom })
 
 function resize() {
   renderer.setSize(window.innerWidth, window.innerHeight)
@@ -93,43 +96,9 @@ window.visualViewport?.addEventListener('resize', queueResize)
 window.addEventListener('orientationchange', queueResize)
 resize()
 
-// Adaptive resolution (ADAPTIVE_RES, touch devices): trade pixels for frame rate only while the
-// device struggles, then climb back to the preset's sharpness.
-// A drop that does not make frames faster (a 30 fps cap: iOS Low Power Mode, a throttled tab) is
-// undone and the floor raised, so quality is never traded for nothing.
-let frameAvg = 1000 / 60
-let adaptWait = ADAPTIVE_RES.every
-let adaptFloor = Math.min(ADAPTIVE_RES.minDpr, maxDpr)
-let dropFrom = null // { dpr, ms } before the last drop, until it has been judged
-function setDpr(dpr) {
-  renderer.setPixelRatio(dpr)
-  resize()
-  frameAvg = 1000 / 60 // judge the new size on its own frames
-}
-function adaptResolution(dt) {
-  if (!ADAPTIVE_RES.enabled || dt <= 0) return
-  frameAvg += (Math.min(dt, 0.1) * 1000 - frameAvg) * 0.05
-  if ((adaptWait -= dt) > 0) return
-  adaptWait = ADAPTIVE_RES.every
-  const now = renderer.getPixelRatio()
-  if (now > maxDpr + 0.01) return setDpr(maxDpr) // the preset went down
-  if (dropFrom) {
-    const helped = frameAvg < dropFrom.ms * 0.9
-    if (!helped) {
-      adaptFloor = dropFrom.dpr
-      const back = dropFrom.dpr
-      dropFrom = null
-      return setDpr(back)
-    }
-    dropFrom = null
-  }
-  if (frameAvg > ADAPTIVE_RES.slowMs && now > adaptFloor + 0.01) {
-    dropFrom = { dpr: now, ms: frameAvg }
-    setDpr(Math.max(adaptFloor, now - ADAPTIVE_RES.step))
-  } else if (frameAvg < ADAPTIVE_RES.fastMs && now < maxDpr - 0.01) {
-    setDpr(Math.min(maxDpr, now + ADAPTIVE_RES.step))
-  }
-}
+// Adaptive quality (perf.js, ADAPTIVE_QUALITY): the resolution stays fixed; while the device
+// struggles, shadow redraws, MSAA samples and bloom are eased off, then restored.
+quality.reset(preset)
 
 for (const key of Object.keys(bloxity.settings)) applySetting(key, bloxity.settings[key])
 
@@ -193,6 +162,7 @@ let lobbyExposure = 1
 function useScene(next) {
   activeScene = next
   postfx.setScene(next)
+  quality.invalidate() // the new scene's shadow maps draw on its first frame
 }
 let remotes = null
 let party = null
@@ -421,8 +391,9 @@ renderer.setAnimationLoop(() => {
     guide.update(dt, !shownLoading && !partyUi.isOpen())
   }
   remotes.update(dt) // the other real players (lobby: everyone; run: own party on this wagon)
+  quality.beforeRender()
   postfx.render()
-  if (!shownLoading) adaptResolution(dt)
+  if (!shownLoading && !adPaused && !document.hidden) quality.update(dt)
 
   // Loading ends once the scene has drawn and the avatar has had its chance (max ~5 s).
   if (shownLoading) {
@@ -438,5 +409,5 @@ window.addEventListener('beforeunload', bloxity.teardown)
 
 // Dev-only console hook, e.g. __game.teleport(-24, 0, 6, Math.PI / 2)
 if (import.meta.env.DEV) {
-  window.__game = { player, scene, renderer, camera, postfx, bodies: bodyCount, toggleMode, teleport: teleportTo, hud, store, lobby, run, board: boardTrain, setLook, party, partyUi, remotes }
+  window.__game = { player, scene, renderer, camera, postfx, quality, bodies: bodyCount, toggleMode, teleport: teleportTo, hud, store, lobby, run, board: boardTrain, setLook, party, partyUi, remotes }
 }

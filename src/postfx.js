@@ -50,10 +50,13 @@ export function createPostFx(renderer, scene, camera) {
   let pass = null
   let horror = null
   let enabled = false
+  let samples = 0 // MSAA samples of the scene target (the preset's; adaptive quality may lower them)
+  let presetSamples = 0
+  let bloomOn = true // adaptive quality can switch the bloom pass off, keeping MSAA + tone mapping
   const scare = { amount: 0, tear: 0, red: 0, time: 0 }
   const size = new Vector2()
 
-  function build(samples) {
+  function build() {
     composer?.dispose()
     renderer.getSize(size)
     const target = new WebGLRenderTarget(size.x, size.y, { type: HalfFloatType, samples })
@@ -61,6 +64,7 @@ export function createPostFx(renderer, scene, camera) {
     pass = new RenderPass(scene, camera)
     composer.addPass(pass)
     bloom = new UnrealBloomPass(new Vector2(size.x, size.y), BLOOM.strength, BLOOM.radius, BLOOM.threshold)
+    bloom.enabled = bloomOn
     composer.addPass(bloom)
     horror = new ShaderPass(HorrorShader)
     horror.enabled = false
@@ -74,6 +78,9 @@ export function createPostFx(renderer, scene, camera) {
     get bloom() {
       return bloom // for tuning from the dev console
     },
+    get active() {
+      return enabled && !!composer // the composer path (it does the antialiasing itself)
+    },
     // preset: a graphicsPreset() result (bloom + antialias decide the setup).
     configure(preset) {
       enabled = !!preset.bloom
@@ -84,7 +91,21 @@ export function createPostFx(renderer, scene, camera) {
         horror = null
         return
       }
-      build(preset.antialias ? 4 : 0)
+      presetSamples = samples = preset.antialias ? 4 : 0
+      bloomOn = true
+      build()
+    },
+    // Adaptive quality (perf.js): fewer MSAA samples (never more than the preset's) and the
+    // bloom pass on/off. Resolution is never touched.
+    setLoad({ msaa = presetSamples, bloom: wantBloom = true } = {}) {
+      if (!composer) return
+      const next = Math.min(msaa, presetSamples)
+      bloomOn = wantBloom
+      if (bloom) bloom.enabled = wantBloom
+      if (next !== samples) {
+        samples = next
+        build()
+      }
     },
     setSize(w, h) {
       if (!composer) return

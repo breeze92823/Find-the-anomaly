@@ -139,10 +139,26 @@ export const NEON = { k: 3.5, plainMax: 1.2 }
 export const COARSE_POINTER = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
 export const DEFAULT_GRAPHICS = COARSE_POINTER ? 'Medium' : 'High'
 export const MOBILE_GRAPHICS_CAP = { dpr: 1.5, shadowMap: 1024, particles: 0.6 }
-// Adaptive resolution (main.js) on touch devices: the pixel ratio starts at the preset's and only
-// drops (by `step`, never under `minDpr`) while frames average slower than `slowMs`; it climbs back
-// once they are faster than `fastMs`. Checked every `every` s so the canvas is not resized often.
-export const ADAPTIVE_RES = { enabled: COARSE_POINTER, minDpr: 1, step: 0.15, slowMs: 1000 / 45, fastMs: 1000 / 56, every: 2 }
+// Adaptive quality (perf.js), every device: the resolution (pixel ratio) is never lowered.
+// While frames average slower than `slowMs` it steps down one level (checked every `every` s,
+// after `warmup` s), and back up once they are faster than `fastMs`. Levels are cumulative:
+// shadowEvery = redraw the shadow maps every n-th frame (lights are fixed, so this is barely
+// visible), msaa = samples of the bloom path's scene target (preset: 4), bloom = the glow pass.
+export const ADAPTIVE_QUALITY = {
+  enabled: true,
+  slowMs: 1000 / 50,
+  fastMs: 1000 / 57,
+  every: 2,
+  warmup: 4,
+  maxHold: 32,
+  levels: [
+    {},
+    { shadowEvery: 2 },
+    { shadowEvery: 3 },
+    { shadowEvery: 3, msaa: 2 },
+    { shadowEvery: 4, msaa: 2, bloom: false },
+  ],
+}
 
 // The preset to render with on this device.
 export function graphicsPreset(name) {
