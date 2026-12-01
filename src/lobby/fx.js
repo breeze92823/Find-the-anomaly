@@ -23,6 +23,7 @@ const vertex = /* glsl */ `
     p.x += sin(uTime * 0.6 + seed.x * 31.0) * uSway;
     p.z += cos(uTime * 0.5 + seed.y * 27.0) * uSway;
     vAlpha = (t < 0.0 || k > 1.0) ? 0.0 : smoothstep(0.0, 0.12, k) * (1.0 - smoothstep(0.55, 1.0, k));
+    vAlpha *= smoothstep(0.25, 1.1, -(modelViewMatrix * vec4(p, 1.0)).z); // no blobs right in front of the lens
     vTwinkle = 0.65 + 0.35 * sin(uTime * 6.0 + seed.y * 40.0);
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     gl_Position = projectionMatrix * mv;
@@ -43,8 +44,12 @@ const fragment = /* glsl */ `
 
 let dotTex = null
 let sparkTex = null
+export function fxTextures() {
+  dotTex ||= tex(paintSoftDot(64))
+  sparkTex ||= tex(paintSparkle(64))
+}
 
-function emitter(count, o) {
+export function emitter(count, o) {
   const seeds = new Float32Array(count * 4)
   for (let i = 0; i < seeds.length; i++) seeds[i] = Math.random()
   const geo = new BufferGeometry()

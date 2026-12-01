@@ -29,8 +29,18 @@ let zoomEased = CAMERA.distance
 let rush = 0 // eased 0..1 sprint factor
 let clearance = 1 // 0..1 of the boom the walls allow, eased back out
 
+// Extra first-person motion set by the run (train sway, jolts, crouch, aim zoom).
+// yaw/pitch are shake offsets (radians) on top of the player's own look.
+export const camFx = { fovMul: 1, roll: 0, dx: 0, dy: 0, yaw: 0, pitch: 0 }
+
 export const getYaw = () => state.yaw
 export const getPitch = () => state.pitch
+
+// Points the view (dev tools, scripted moments). pitch + = looking down.
+export function setLook(yaw, pitch = state.pitch) {
+  state.yaw = yaw
+  state.pitch = pitch
+}
 
 // Snaps the orbit to sit directly behind the player.
 export function syncYawToPlayer() {
@@ -108,17 +118,21 @@ export function update(camera, dt) {
   const speed = Math.hypot(player.velocity.x, player.velocity.z)
   const targetRush = clamp((speed - PHYSICS.walkSpeed) / (PHYSICS.sprintSpeed - PHYSICS.walkSpeed), 0, 1)
   rush += (targetRush - rush) * (1 - Math.exp(-CAMERA.speedEase * dt))
-  const fov = CAMERA.fov + CAMERA.speedFov * rush
+  const fov = (CAMERA.fov + CAMERA.speedFov * rush) * camFx.fovMul
   if (Math.abs(camera.fov - fov) > 0.01) {
     camera.fov = fov
     camera.updateProjectionMatrix()
   }
 
   if (fp) {
-    const eyeY = followed.y + player.dims.height * CAMERA.eyeHeight
-    const cp = Math.cos(state.pitch)
-    camera.position.set(followed.x, eyeY, followed.z)
-    camera.lookAt(followed.x - Math.sin(state.yaw) * cp, eyeY - Math.sin(state.pitch), followed.z - Math.cos(state.yaw) * cp)
+    const eyeY = followed.y + player.dims.height * CAMERA.eyeHeight + camFx.dy
+    const yaw = state.yaw + camFx.yaw
+    const pitch = state.pitch + camFx.pitch
+    const cp = Math.cos(pitch)
+    const ex = followed.x + camFx.dx
+    camera.position.set(ex, eyeY, followed.z)
+    camera.lookAt(ex - Math.sin(yaw) * cp, eyeY - Math.sin(pitch), followed.z - Math.cos(yaw) * cp)
+    if (camFx.roll) camera.rotateZ(camFx.roll)
     return
   }
 

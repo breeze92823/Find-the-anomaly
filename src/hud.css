@@ -599,3 +599,57 @@
     top: 50%;
   }
 }
+
+/* Anomaly Index tier chips */
+.hud-tier {
+  display: inline-block;
+  margin: 2px 0 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #fff;
+  background: #6b6b6b;
+}
+.hud-tier.t1 {
+  background: #2f8f4e;
+}
+.hud-tier.t2 {
+  background: #c7871b;
+}
+.hud-tier.t3 {
+  background: #b8362f;
+}
+.hud-tier.t4 {
+  background: #5b45b0;
+}
+
+/* Start-wagon switch in the party banner (checkpoint unlocked) */
+.hud-start {
+  pointer-events: auto;
+  touch-action: manipulation;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 8px auto 2px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 16px;
+  border: 2px solid var(--gold);
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--gold-hi);
+  font: 700 clamp(13px, 2vh, 17px) 'Fredoka', system-ui, sans-serif;
+  cursor: pointer;
+}
+.hud-start i {
+  font-style: normal;
+  font-weight: 500;
+  font-size: 0.75em;
+  color: #e6ddcc;
+}
+.hud-start:active {
+  background: rgba(255, 196, 64, 0.35);
+}

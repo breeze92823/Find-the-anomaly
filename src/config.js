@@ -7,6 +7,17 @@ export const GAME_TITLE = 'Find the Anomaly'
 // Forces the Bloxity SDK and avatar CDN to be treated as unavailable (see .env.example).
 export const DEV_MODE = import.meta.env.VITE_DEV_MODE === 'true'
 
+// --- Game server (net.js) -------------------------------------------------
+// ../Find-the-anomaly-backend (Colyseus room "world"). Built games always go through the Bloxity
+// matchmaker; only `npm run dev` uses this URL (VITE_SERVER_URL_DEV overrides it).
+export const SERVER_URL = import.meta.env.DEV ? import.meta.env.VITE_SERVER_URL_DEV || 'ws://localhost:2567' : ''
+export const NET = {
+  saveEvery: 5, // s: progress is sent at most this often (and when the tab hides or closes)
+  retry: 2, // s before the first reconnect; doubles after each failed resolve/join...
+  retryMax: 30, // ...up to this
+  rejoin: 1, // s before resolving again after the room closed
+}
+
 // --- World (metres: +X east, +Z south, +Y up) -------------------------------
 export const GROUND_Y = 0
 // The ground (world.js): one convex slab of land in a sea. The shoreline sweeps from
@@ -298,10 +309,40 @@ export const LOBBY = {
   interactRadius: 3.2, // m to a zone centre that opens its window
 }
 
+// --- Parties (party.js, partyui.js; the server's party.ts runs the bays) ----------------
+// Step onto a platform bay: the first one in picks size / difficulty / Friends Only in the Create
+// Party window; others step in until it departs. Keep sizes, ids and timings in step with the
+// backend's src/constants.ts.
+export const PARTY = {
+  sizes: [1, 2, 3, 4],
+  passengersFrom: 3, // parties of this size or more ride with PASSENGER_MUL x the riders
+  passengerMul: 1.5,
+  friendCoinBonus: 0.05, // Friends Only: +5% Coins per friend in the party
+  decide: 30, // s before the Create Party window auto-cancels (server DECIDE_MS)
+  maxBoxityParty: 4, // Boxity friend parties launched together (party.enable)
+  // Offline (no server reachable): the bay runs locally with these countdowns.
+  depart: 15,
+  soloDepart: 5,
+  poseEvery: 0.1, // s between pose messages
+  remoteLerp: 12, // 1/s: how fast other players ease to their latest pose
+  nameTagY: 2.55, // m above the feet
+  maxAvatars: 20, // remote players drawn with their real cosmetics (the rest get the default look)
+}
+// Difficulties (Create Party window, game.js). Hard and Nightmare, and the Endless setting, open
+// after the first win on Normal or harder (stats.wins). Coins are multiplied by `coins`.
+export const DIFFICULTY = {
+  tutorial: { name: 'Tutorial', pips: 1, color: '#4cd964', wagons: 3, time: 1.35, tellHold: 1.4, lives: 5, coins: 0.5, locked: false },
+  normal: { name: 'Normal', pips: 2, color: '#ffc53d', time: 1, tellHold: 1, lives: 3, coins: 1, locked: false },
+  hard: { name: 'Hard', pips: 3, color: '#ff8a1a', time: 0.82, tellHold: 0.8, lives: 2, coins: 1.5, locked: true },
+  nightmare: { name: 'Nightmare', pips: 3, color: '#ff3b30', time: 0.68, tellHold: 0.62, lives: 1, coins: 2.2, locked: true },
+}
+// Endless: after the engine car the train loops its last ENDLESS.loopWagons cars, each lap with
+// less time; the run only ends when you die.
+export const ENDLESS = { loopWagons: 3, timePerLap: 0.92, minTime: 0.45 }
+
 // --- Economy (store.js, hud.js). Everything is bought with Coins: never premium currency.
 export const ECONOMY = {
   startCoins: 50,
-  storageKey: 'fta.save.v1',
   freeChest: { coins: 120, cooldown: 4 * 3600 }, // s between free chest claims
   starterPack: { price: 900, coins: 0, items: ['lantern', 'gold-ticket'], title: 'Starter Pack' },
   conductorBundle: { price: 2500, items: ['conductor-hat', 'conductor-coat', 'whistle'], title: 'Conductor Bundle' },
@@ -322,6 +363,10 @@ export const ECONOMY = {
     { id: 'walk', name: 'Walk 300 m around the station', goal: 300, reward: 60 },
     { id: 'jump', name: 'Jump 25 times', goal: 25, reward: 40 },
     { id: 'visit', name: 'Visit all 5 platforms', goal: 5, reward: 80 },
+    { id: 'wagons', name: 'Clear 5 wagons', goal: 5, reward: 80 },
+    { id: 'darkfinds', name: 'Find 3 monsters that show in the dark', goal: 3, reward: 60 },
+    { id: 'clean', name: 'Clear a wagon without a wrong shot', goal: 1, reward: 70 },
+    { id: 'reach', name: 'Reach Wagon 5', goal: 5, reward: 100, max: true },
   ],
 }
 
@@ -331,9 +376,115 @@ export const AUDIO = {
   storageKey: 'fta.audio',
   maxVoices: 10, // one-shots sounding at once; the quietest new ones are skipped beyond this
   ambience: 0.22, // station room tone
+  ride: 0.55, // the wagon: rolling stock, clacks, wind, riders, the revolver
+  music: 0.34, // the run's dark score (drone, pads, broken music box, tension strings)
+  scare: 0.9, // screeches, stingers, the monster
   footstep: 0.32,
   ui: 0.4,
   sfx: 0.5,
   lowpass: 6500, // Hz ceiling for every voice: nothing shrill
   stepDistance: 1.9, // m walked per footstep (sprint uses the same stride)
+}
+
+// --- Run: the metro wagon (run/*.js) ------------------------------------------------
+// One Soviet-style metro car (81-717 look, after the reference screenshots), built
+// far from the lobby in its own scene. Local axes: x across, z along the car;
+// -Z is the front (the door ahead), the player boards at the back (+Z).
+export const WAGON = {
+  origin: { x: 260, y: 0, z: 0 }, // world position of the car's floor centre
+  width: 4.2, // inner wall to inner wall, m
+  wallHeight: 2.3, // straight wall up to where the barrel roof starts
+  roofHeight: 3.3, // ceiling height on the centre line
+  // Bays from front to back: e = end bench, d = side doors, b = long bench, v = vestibule.
+  bays: [['v', 0.45], ['e', 1.7], ['d', 1.4], ['b', 4.0], ['d', 1.4], ['b', 4.0], ['d', 1.4], ['b', 4.0], ['d', 1.4], ['e', 1.7], ['v', 0.45]],
+  seatTop: 0.48,
+  seatFront: 1.42, // |x| of the bench front edge
+  railX: 1.38, // |x| of the longitudinal grab rails
+  railY: 2.02,
+  colors: {
+    wall: '#bfb070', ceiling: '#4b4429', carpet: '#151413', fabric: '#a4532c', partition: '#5b2418',
+    metal: '#6d6d68', darkMetal: '#232325', door: '#2b2b2c', plinth: '#1a1512', strip: '#8d8c86',
+    lightPanel: '#fff1cf', skin: '#dcd9cf',
+  },
+  light: {
+    exposure: 1.0,
+    hemiSky: '#ffe8b8', hemiGround: '#2a2112', hemi: 0.35,
+    top: '#ffe6bd', topIntensity: 1.1, // overhead shadow caster (soft shadows under benches)
+    lamp: '#ffe2b0', lampIntensity: 7, lampDistance: 9, lampHdr: 4.2,
+    tunnelLamp: '#ffc98a', tunnelIntensity: 10,
+    env: 0.28,
+  },
+  fog: { color: '#0b0905', near: 9, far: 42 },
+  ride: { min: 13, max: 18.5, period: 41, railLength: 25, lampSpacing: 26 }, // m/s, s, m
+  passengers: 10, // seated (plus one standing by a door)
+  time: 90, // s on the run clock
+  lives: 2,
+  walkSpeed: 4.6, sprintSpeed: 7.4, crouchSpeed: 2.4, crouchDrop: 0.55,
+  zoomFov: 0.6, // FOV multiplier while aiming (RMB)
+  reload: 1.45, // s, every shot needs a reload
+  scannerPrice: 350, // Coins (never premium currency)
+  intro: ['One passenger is not human.', 'Shoot it to open the door ahead. Every shot needs a reload.'],
+}
+
+// --- The train (run/game.js): wagons from the rear (W1) to the engine (W10) -----------
+// One wagon = one level. The same car is re-dressed for each: new riders, a new
+// monster hidden among them, a shorter clock and shorter tells as the train goes on.
+export const TRAIN = {
+  lives: 3, // hearts for the whole train, not per wagon
+  refillAt: [5, 8], // wagons (1-based) that give one heart back on entry
+  timeoutRestart: 0.5, // clock ran out: lose a heart, the wagon restarts with this share of its time
+  // The level table, one row per wagon (rear -> engine):
+  //   riders     seated riders, monsters included (plus one standing by a door)
+  //   monsters   how many of them are not human (all must die to open the door)
+  //   tiers      anomaly tiers a monster can be given (1 obvious .. 4 audio-only); see run/anomalies.js
+  //   anomalies  how many different anomalies each monster shows
+  //   decoys     innocent riders with harmless quirks (twitchy, glancing, coughing...)
+  //   time       the clock (s)
+  //   tellEvery  s between a monster's episodes [min, max]; tellHold: how long one holds (s)
+  //   blackout   the lights die: first (s in), gap [min, max] (s), len (s)
+  //   reward     Coins banked when the door opens
+  wagons: [
+    { riders: 6, monsters: 1, tiers: [1], anomalies: 2, decoys: 0, time: 120, tellEvery: [5, 8], tellHold: 2.6, blackout: { first: 14, gap: [26, 32], len: 2.8 }, reward: 10 },
+    { riders: 7, monsters: 1, tiers: [1], anomalies: 2, decoys: 0, time: 115, tellEvery: [6, 9], tellHold: 2.3, blackout: { first: 14, gap: [24, 30], len: 2.6 }, reward: 15 },
+    { riders: 8, monsters: 1, tiers: [1, 2], anomalies: 1, decoys: 1, time: 110, tellEvery: [7, 10], tellHold: 2.0, blackout: { first: 12, gap: [22, 28], len: 2.4 }, reward: 20 },
+    { riders: 9, monsters: 1, tiers: [2], anomalies: 1, decoys: 1, time: 105, tellEvery: [8, 12], tellHold: 1.7, blackout: { first: 12, gap: [20, 30], len: 2.2 }, reward: 30 },
+    { riders: 10, monsters: 1, tiers: [2], anomalies: 1, decoys: 2, time: 100, tellEvery: [9, 13], tellHold: 1.5, blackout: { first: 11, gap: [20, 30], len: 2.1 }, reward: 40 },
+    { riders: 10, monsters: 1, tiers: [2, 3], anomalies: 1, decoys: 2, time: 95, tellEvery: [10, 14], tellHold: 1.3, blackout: { first: 11, gap: [18, 28], len: 1.8 }, reward: 50 },
+    { riders: 11, monsters: 1, tiers: [3], anomalies: 1, decoys: 3, time: 90, tellEvery: [10, 15], tellHold: 1.1, blackout: { first: 10, gap: [18, 26], len: 1.6 }, reward: 65 },
+    { riders: 11, monsters: 2, tiers: [2, 3], anomalies: 1, decoys: 3, time: 85, tellEvery: [11, 16], tellHold: 0.95, blackout: { first: 10, gap: [16, 26], len: 1.5 }, reward: 80 },
+    { riders: 12, monsters: 2, tiers: [3, 4], anomalies: 1, decoys: 4, time: 80, tellEvery: [12, 17], tellHold: 0.8, blackout: { first: 9, gap: [16, 24], len: 1.3 }, reward: 100 },
+    { boss: true, riders: 12, monsters: 3, tiers: [1, 2, 3], anomalies: 1, decoys: 4, time: 90, tellEvery: [12, 17], tellHold: 0.8, blackout: { first: 9, gap: [16, 24], len: 1.4 }, reward: 150 },
+  ],
+  // The train decays as you go forward: each stage (from wagon `from`) sets how
+  // bright the panels are (lamp), how many are dead, the lamp tint, how often the
+  // tired panel stutters, the fog, exposure, a standing red emergency glow, the
+  // grime level of the dressing (0 clean .. 3 the worst: run/dressing.js), how
+  // often the third rail arcs outside, and (engine) strobe bursts.
+  moods: [
+    { name: 'Commuter', from: 1, lamp: 1, dead: 0, tint: '#ffffff', flickerEvery: [7, 19], fog: [9, 42], fogColor: '#0b0905', exposure: 1, red: 0, grime: 0, sparks: [12, 32] },
+    { name: 'Late Shift', from: 4, lamp: 0.8, dead: 2, tint: '#f4f0dc', flickerEvery: [3, 9], fog: [7, 32], fogColor: '#0a0805', exposure: 0.93, red: 0, grime: 1, sparks: [8, 22] },
+    { name: 'Night Line', from: 7, lamp: 0.55, dead: 3, tint: '#dfe6cf', flickerEvery: [2, 6], fog: [5, 25], fogColor: '#0a0504', exposure: 0.86, red: 0.2, grime: 2, sparks: [5, 14] },
+    { name: 'Engine', from: 10, lamp: 0.5, dead: 3, tint: '#ffe0c8', flickerEvery: [1.5, 4], fog: [5, 26], fogColor: '#0d0403', exposure: 0.9, red: 0.3, grime: 3, sparks: [2, 6], strobeEvery: [7, 12] },
+  ],
+  // The engine car (last row of the table): every blackout, each monster still
+  // alive moves closer; when the last one dies the train brakes hard.
+  boss: { brake: 2.6 },
+  checkpoint: 5, // once a player has reached this wagon, a run can start there (no first-clear bonuses before it)
+  shyFrom: 4, // from this wagon on, an episode pulls back early once the player looks straight at it
+  punishFrom: 6, // from this wagon on, a wrong shot also moves a monster one seat closer to you
+  // Coins on top of a wagon's reward (all of it times the Coin Bonus upgrade):
+  firstClear: [50, 75, 100, 125, 150, 200, 250, 300, 400, 500], // once per wagon, ever
+  timeBonusEvery: 8, // +1 Coin per this many seconds left on the clock
+  cleanBonus: 0.2, // +20% for a wagon cleared without a wrong shot
+  discoverReward: 25, // first time a kind of anomaly goes into the Index
+  // Blackout director (game.js): a warning stutter before the lights die up to this
+  // wagon; no blackout in the first seconds of a wagon or right after a kill.
+  blackoutWarnUntil: 5,
+  blackoutGrace: 6,
+  lastChance: 18, // s left on the clock: every hidden monster shows itself once more
+  coinBonusPerLevel: 0.1, // Coin Bonus upgrade: +10% banked per level
+  sharpEyesPerLevel: 0.25, // s added to every tell per Sharp Eyes level
+  emergency: '#ff2a14', // red emergency lamp over the front door
+  spill: '#ffd29a', // warm light from the next car through the open door
+  winTitle: 'You reached the engine.',
 }

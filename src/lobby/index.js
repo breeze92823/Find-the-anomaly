@@ -5,7 +5,7 @@
 // landings for audio, particles and quests.
 import { Color, DirectionalLight, Fog, HemisphereLight, PMREMGenerator } from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
-import { AUDIO, LOBBY, SPAWN, SPAWN_FACING } from '../config.js'
+import { AUDIO, LOBBY, SPAWN, SPAWN_FACING, TRAIN } from '../config.js'
 import * as audio from '../audio.js'
 import * as store from '../store.js'
 import { buildLobby, setCounter, sway } from './build.js'
@@ -13,7 +13,7 @@ import { createFx } from './fx.js'
 
 const ZONE_TEXT = { shop: 'Open Shop', conductor: 'Talk to The Conductor', quests: 'Daily Quests', chest: 'Open Free Chest' }
 
-export function createLobby({ scene, renderer, preset, hud, player, teleport }) {
+export function createLobby({ scene, renderer, preset, hud, player, teleport, onBoard }) {
   const L = LOBBY.light
   scene.background = new Color(LOBBY.fog.color)
   scene.fog = new Fog(LOBBY.fog.color, LOBBY.fog.near, LOBBY.fog.far)
@@ -49,6 +49,19 @@ export function createLobby({ scene, renderer, preset, hud, player, teleport }) 
   let countdown = 0
   let lastSecond = -1
   let departing = 0 // > 0 while fading out to "board"
+  // Where the run starts: wagon 1, or the checkpoint once the player has reached it.
+  let startAt = 1
+  const checkpointOpen = () => (store.save.stats.reached || 0) >= TRAIN.checkpoint
+  function toggleStart() {
+    if (!bay || departing > 0 || !checkpointOpen()) return
+    startAt = startAt === 1 ? TRAIN.checkpoint : 1
+    audio.click()
+    lastSecond = -1 // redraw the banner
+  }
+  const startChoice = () =>
+    checkpointOpen()
+      ? { label: startAt === 1 ? 'Start: Wagon 1' : `Start: Wagon ${TRAIN.checkpoint} (checkpoint)`, hint: 'T / tap to change', onToggle: toggleStart }
+      : null
 
   function leaveBay() {
     if (!bay) return
@@ -64,6 +77,7 @@ export function createLobby({ scene, renderer, preset, hud, player, teleport }) 
     hud.fade(true)
     setTimeout(() => {
       leaveBay()
+      if (onBoard) return onBoard(b, checkpointOpen() ? startAt : 1)
       teleport(SPAWN.x, SPAWN.y, SPAWN.z, SPAWN_FACING)
       hud.toast('Runs are on their way: the train is still being built!')
       hud.fade(false)
@@ -156,6 +170,7 @@ export function createLobby({ scene, renderer, preset, hud, player, teleport }) 
   let time = 0
   return {
     fx,
+    setBoards: lobby.setBoards,
     setShadows(next) {
       key.castShadow = next.shadows
       if (key.shadow.mapSize.x !== next.shadowMap) {
@@ -205,7 +220,7 @@ export function createLobby({ scene, renderer, preset, hud, player, teleport }) 
         const s = Math.ceil(countdown)
         if (s !== lastSecond) {
           lastSecond = s
-          hud.party(true, `Platform ${bay.n} · departing in ${Math.max(0, s)}`, `Waiting for players (1/${LOBBY.partySize}) · step out to leave`)
+          hud.party(true, `Platform ${bay.n} · departing in ${Math.max(0, s)}`, `Waiting for players (1/${LOBBY.partySize}) · step out to leave`, startChoice())
           if (s <= 5 && s > 0) audio.tick(s === 1)
         }
         if (countdown <= 0) board(bay)
@@ -248,5 +263,6 @@ export function createLobby({ scene, renderer, preset, hud, player, teleport }) 
     interact() {
       if (inZone) hud.open(inZone.id)
     },
+    toggleStart,
   }
 }

@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js'
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js'
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js'
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js'
 import { BLOOM } from './config.js'
 
 // Optional bloom, so the neon lane rails, the waterfall, the VIP gate and the
@@ -10,12 +11,46 @@ import { BLOOM } from './config.js'
 // target (HDR, before tone mapping); the bloom pass only picks up what is
 // brighter than BLOOM.threshold, which ordinary sunlit surfaces stay under,
 // so materials opt in by going HDR (emissive or a colour scaled above 1).
-// OutputPass then applies the renderer's tone mapping + sRGB. Off on the
-// lighter graphics presets: there the plain renderer.render path is used.
+// A horror pass (off unless a scare drives it: chromatic split, lens warp,
+// tearing, red bleed) sits after the bloom. OutputPass then applies the
+// renderer's tone mapping + sRGB. Off on the lighter graphics presets: there
+// the plain renderer.render path is used (the DOM scare overlay still works).
+const HorrorShader = {
+  uniforms: { tDiffuse: { value: null }, uAmount: { value: 0 }, uTear: { value: 0 }, uRed: { value: 0 }, uTime: { value: 0 } },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uAmount, uTear, uRed, uTime;
+    varying vec2 vUv;
+    float h(float n) { return fract(sin(n) * 43758.5453); }
+    void main() {
+      vec2 uv = vUv;
+      vec2 c = uv - 0.5;
+      float r2 = dot(c, c);
+      uv = 0.5 + c * (1.0 - uAmount * 0.12 * r2 * 4.0); // lens pull toward the centre
+      // Horizontal tearing in a few bands.
+      float band = floor(uv.y * 24.0 + floor(uTime * 18.0) * 7.0);
+      float tear = step(0.82, h(band + floor(uTime * 23.0))) * (h(band * 1.7) - 0.5) * 0.06 * uTear;
+      uv.x += tear;
+      vec2 dir = c * uAmount * 0.022 + vec2(tear * 0.4, 0.0);
+      vec3 col;
+      col.r = texture2D(tDiffuse, uv + dir).r;
+      col.g = texture2D(tDiffuse, uv).g;
+      col.b = texture2D(tDiffuse, uv - dir).b;
+      float lum = dot(col, vec3(0.299, 0.587, 0.114));
+      col = mix(col, vec3(lum * 1.25, lum * 0.32, lum * 0.26), uRed);
+      gl_FragColor = vec4(col, 1.0);
+    }`,
+}
 export function createPostFx(renderer, scene, camera) {
   let composer = null
   let bloom = null
+  let pass = null
+  let horror = null
   let enabled = false
+  const scare = { amount: 0, tear: 0, red: 0, time: 0 }
   const size = new Vector2()
 
   function build(samples) {
@@ -23,9 +58,13 @@ export function createPostFx(renderer, scene, camera) {
     renderer.getSize(size)
     const target = new WebGLRenderTarget(size.x, size.y, { type: HalfFloatType, samples })
     composer = new EffectComposer(renderer, target)
-    composer.addPass(new RenderPass(scene, camera))
+    pass = new RenderPass(scene, camera)
+    composer.addPass(pass)
     bloom = new UnrealBloomPass(new Vector2(size.x, size.y), BLOOM.strength, BLOOM.radius, BLOOM.threshold)
     composer.addPass(bloom)
+    horror = new ShaderPass(HorrorShader)
+    horror.enabled = false
+    composer.addPass(horror)
     composer.addPass(new OutputPass())
     composer.setPixelRatio(renderer.getPixelRatio())
     composer.setSize(size.x, size.y)
@@ -42,6 +81,7 @@ export function createPostFx(renderer, scene, camera) {
         composer?.dispose()
         composer = null
         bloom = null
+        horror = null
         return
       }
       build(preset.antialias ? 4 : 0)
@@ -51,7 +91,29 @@ export function createPostFx(renderer, scene, camera) {
       composer.setPixelRatio(renderer.getPixelRatio())
       composer.setSize(w, h)
     },
+    // Scare distortion (0..1 each); costs nothing while all are 0.
+    setHorror(amount, tear = 0, red = 0) {
+      scare.amount = amount
+      scare.tear = tear
+      scare.red = red
+    },
+    // Swaps the scene drawn (lobby <-> wagon).
+    setScene(next) {
+      scene = next
+      if (pass) pass.scene = next
+    },
     render() {
+      if (horror) {
+        const on = scare.amount + scare.tear + scare.red > 0.003
+        horror.enabled = on
+        if (on) {
+          const u = horror.uniforms
+          u.uAmount.value = scare.amount
+          u.uTear.value = scare.tear
+          u.uRed.value = scare.red
+          u.uTime.value = performance.now() / 1000
+        }
+      }
       if (enabled && composer) composer.render()
       else renderer.render(scene, camera)
     },

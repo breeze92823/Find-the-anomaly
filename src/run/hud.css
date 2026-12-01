@@ -1,0 +1,510 @@
+/* Run HUD (run/hud.js), after the reference: timer + hearts top centre, the
+   serif intro line under them, a centre dot, key hints bottom-left (mouse)
+   or a thumb cluster bottom-right (touch). Hidden unless body.in-run. */
+.run-hud {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  pointer-events: none;
+  color: #fff;
+  font-family: 'Oswald', 'Arial Narrow', Impact, sans-serif;
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  -webkit-user-select: none;
+  user-select: none;
+}
+.in-run .run-hud {
+  display: block;
+}
+/* The lobby's panels, prompt and party banner make way during a run. */
+.in-run .hud-left,
+.in-run .hud-right,
+.in-run .hud-prompt,
+.in-run .hud-party,
+.in-run .touch-cluster {
+  display: none !important;
+}
+
+.run-top {
+  position: absolute;
+  top: calc(var(--safe-t) + clamp(10px, 2.6vh, 30px));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(2px, 0.6vh, 6px);
+  width: min(92vw, 980px);
+}
+.run-timer {
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-weight: 500;
+  font-size: clamp(22px, 3.1vh, 34px);
+  letter-spacing: 0.02em;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8), 0 0 12px rgba(0, 0, 0, 0.6);
+  font-variant-numeric: tabular-nums;
+}
+.run-timer.low {
+  color: #ff6b5a;
+  animation: run-pulse 1s infinite;
+}
+@keyframes run-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+.run-hearts {
+  display: flex;
+  gap: clamp(14px, 2.2vh, 26px);
+}
+.run-heart {
+  width: clamp(18px, 2.5vh, 26px);
+  height: clamp(18px, 2.5vh, 26px);
+  fill: #d0161d;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6));
+  transition: opacity 0.3s, transform 0.3s;
+}
+.run-heart.lost {
+  fill: #3a2a2a;
+  opacity: 0.6;
+  transform: scale(0.85);
+}
+.run-intro {
+  margin-top: clamp(4px, 1vh, 10px);
+  font-family: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
+  font-style: italic;
+  font-weight: 500;
+  font-size: clamp(17px, 3.6vh, 40px);
+  line-height: 1.15;
+  text-align: center;
+  color: rgba(232, 226, 200, 0.92);
+  letter-spacing: 0.035em;
+  word-spacing: 0.12em;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
+  opacity: 0;
+  transition: opacity 1.4s ease;
+}
+.run-intro.on {
+  opacity: 1;
+}
+
+.run-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  margin: -2.5px 0 0 -2.5px;
+  background: #fff;
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.9);
+  transition: transform 0.12s, opacity 0.12s;
+}
+.run-dot.busy {
+  transform: scale(0.6);
+  opacity: 0.4;
+}
+
+.run-reload {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 26px);
+  transform: translateX(-50%);
+  font-size: clamp(11px, 1.6vh, 15px);
+  letter-spacing: 0.18em;
+  color: rgba(255, 255, 255, 0.7);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.run-reload.on {
+  opacity: 1;
+}
+
+/* --- Key hints (mouse/keyboard) ----------------------------------------------- */
+.run-keys {
+  position: absolute;
+  left: calc(var(--safe-l) + clamp(14px, 2.4vw, 48px));
+  bottom: calc(var(--safe-b) + clamp(14px, 4.5vh, 50px));
+  display: flex;
+  flex-direction: column;
+  gap: clamp(4px, 0.7vh, 8px);
+  font-size: clamp(12px, 1.75vh, 19px);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(225, 222, 212, 0.85);
+}
+.run-keys div {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+.run-keys kbd {
+  min-width: 1.75em;
+  height: 1.6em;
+  padding: 0 0.2em;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: inherit;
+  font-weight: 500;
+  color: #fff;
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.35);
+}
+.run-keys .big {
+  font-size: 1.2em;
+}
+.run-keys .coin {
+  display: inline-block;
+  width: 0.85em;
+  height: 0.85em;
+  margin-right: 0.2em;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #ffe27a, #e7a91b 55%, #b07a0c);
+  vertical-align: -0.05em;
+}
+.touch-ui .run-keys {
+  display: none;
+}
+
+/* --- Touch cluster ----------------------------------------------------------- */
+.run-touch {
+  display: none;
+  position: absolute;
+  right: calc(var(--safe-r) + clamp(12px, 3vmin, 24px));
+  bottom: calc(var(--safe-b) + clamp(12px, 3vmin, 24px));
+  --fire: clamp(76px, 21vmin, 104px);
+  --side: clamp(48px, 13vmin, 64px);
+  width: calc(var(--fire) + var(--side) * 1.9);
+  height: calc(var(--fire) + var(--side) * 1.9);
+}
+.touch-ui .run-touch {
+  display: block;
+}
+.run-btn {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  width: var(--side);
+  height: var(--side);
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.5);
+  background: rgba(10, 8, 6, 0.45);
+  color: #fff;
+  font: 500 clamp(11px, 2.8vmin, 14px) 'Oswald', 'Arial Narrow', sans-serif;
+  letter-spacing: 0.06em;
+  -webkit-tap-highlight-color: transparent;
+}
+.run-btn.on,
+.run-btn:active {
+  background: rgba(255, 196, 64, 0.7);
+  border-color: #fff;
+}
+.run-btn.fire {
+  right: 0;
+  bottom: 0;
+  width: var(--fire);
+  height: var(--fire);
+  font-size: clamp(14px, 3.6vmin, 18px);
+  background: rgba(150, 20, 20, 0.55);
+}
+.run-btn.aim {
+  right: calc(var(--fire) + 10px);
+  bottom: 0;
+}
+.run-btn.crouch {
+  right: calc(var(--fire) + 4px);
+  bottom: calc(var(--side) + 18px);
+}
+.run-btn.ping {
+  right: calc(var(--side) * 0.25);
+  bottom: calc(var(--fire) + 10px);
+}
+.run-btn.scan {
+  right: calc(var(--fire) + var(--side) - 4px);
+  bottom: calc(var(--fire) + var(--side) * 0.55);
+}
+.run-btn.sprint {
+  right: calc(var(--fire) + var(--side) * 1.25 + 14px);
+  bottom: 0;
+}
+
+/* --- The hunt: screen layers, wagon counter, hint, title card, Coins banner, end card --- */
+.run-layers,
+.run-layers > * {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.run-vig {
+  opacity: 0;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 38%, rgba(0, 0, 0, 0.55) 72%, rgba(0, 0, 0, 0.95) 100%);
+}
+.run-blood {
+  opacity: 0;
+  background:
+    radial-gradient(ellipse at center, rgba(90, 0, 0, 0) 45%, rgba(120, 4, 4, 0.55) 78%, rgba(70, 0, 0, 0.95) 100%),
+    radial-gradient(circle at 8% 12%, rgba(90, 0, 0, 0.6), rgba(90, 0, 0, 0) 22%),
+    radial-gradient(circle at 92% 86%, rgba(90, 0, 0, 0.55), rgba(90, 0, 0, 0) 24%);
+  mix-blend-mode: multiply;
+}
+.run-grain {
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  mix-blend-mode: overlay;
+  image-rendering: auto;
+}
+.run-black {
+  opacity: 0;
+  background: #000;
+}
+.run-wagon {
+  font-size: clamp(11px, 1.5vh, 14px);
+  letter-spacing: 0.32em;
+  color: rgba(232, 226, 200, 0.7);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+.run-heart.break {
+  animation: run-break 0.9s ease-out;
+}
+@keyframes run-break {
+  0% {
+    transform: scale(1.6);
+    fill: #ff2020;
+    filter: drop-shadow(0 0 10px #ff1a1a);
+  }
+  30% {
+    transform: scale(0.7) rotate(-14deg);
+  }
+  100% {
+    transform: scale(0.85);
+  }
+}
+.run-heart.gain {
+  animation: run-gain 1.1s ease-out;
+}
+@keyframes run-gain {
+  0% {
+    transform: scale(0.4);
+    filter: drop-shadow(0 0 0 #ff6060);
+  }
+  50% {
+    transform: scale(1.45);
+    filter: drop-shadow(0 0 12px #ff6060);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+.run-hint {
+  margin-top: clamp(2px, 0.6vh, 8px);
+  font-family: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
+  font-style: italic;
+  font-size: clamp(15px, 2.6vh, 28px);
+  color: rgba(240, 230, 200, 0.92);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.9);
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.8s ease;
+}
+.run-hint.on {
+  opacity: 1;
+}
+.run-card {
+  position: absolute;
+  left: 50%;
+  top: 38%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3em;
+  opacity: 0;
+  text-align: center;
+  white-space: nowrap;
+}
+.run-card b {
+  font-family: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
+  font-weight: 600;
+  font-style: italic;
+  font-size: clamp(34px, 8vh, 92px);
+  letter-spacing: 0.08em;
+  color: #e9dfc0;
+  text-shadow: 0 0 24px rgba(0, 0, 0, 0.95), 0 3px 10px rgba(0, 0, 0, 0.9);
+}
+.run-card small {
+  font-size: clamp(12px, 1.9vh, 18px);
+  letter-spacing: 0.42em;
+  text-transform: uppercase;
+  color: rgba(225, 205, 170, 0.8);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+}
+.run-card.on {
+  animation: run-card 3.2s ease forwards;
+}
+@keyframes run-card {
+  0% {
+    opacity: 0;
+    filter: blur(10px);
+    transform: translate(-50%, -50%) scale(1.15);
+  }
+  14% {
+    opacity: 1;
+    filter: blur(0);
+    transform: translate(-50%, -50%) scale(1);
+  }
+  18% {
+    transform: translate(calc(-50% + 3px), -50%);
+  }
+  20% {
+    transform: translate(calc(-50% - 2px), -50%);
+  }
+  22% {
+    transform: translate(-50%, -50%);
+  }
+  80% {
+    opacity: 1;
+    filter: blur(0);
+  }
+  100% {
+    opacity: 0;
+    filter: blur(6px);
+    transform: translate(-50%, -50%) scale(0.97);
+  }
+}
+.run-bank {
+  position: absolute;
+  left: 50%;
+  top: 60%;
+  transform: translateX(-50%);
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: clamp(18px, 3.2vh, 32px);
+  color: #ffd86a;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9), 0 0 16px rgba(255, 190, 60, 0.35);
+  opacity: 0;
+  white-space: nowrap;
+}
+.run-bank small {
+  display: block;
+  font-size: 0.5em;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  color: rgba(255, 236, 190, 0.85);
+  text-align: center;
+}
+.run-bank.on {
+  animation: run-bank 2.6s ease forwards;
+}
+@keyframes run-bank {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 18px) scale(0.85);
+  }
+  15% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1.05);
+  }
+  25% {
+    transform: translate(-50%, 0) scale(1);
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -24px);
+  }
+}
+.run-over {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(var(--safe-t) + 16px) calc(var(--safe-r) + 16px) calc(var(--safe-b) + 16px) calc(var(--safe-l) + 16px);
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 1.2s ease, visibility 0s 1.2s;
+}
+.run-over.on {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transition: opacity 1.2s ease 0.4s;
+}
+.run-over .panel {
+  width: min(92vw, 440px);
+  max-height: 100%;
+  overflow: auto;
+  text-align: center;
+  color: #e9dfc0;
+}
+.run-over h2 {
+  margin: 0;
+  font-family: 'Cormorant Garamond', Georgia, 'Times New Roman', serif;
+  font-style: italic;
+  font-weight: 600;
+  font-size: clamp(30px, 6.5vh, 64px);
+  letter-spacing: 0.05em;
+  text-shadow: 0 0 30px rgba(160, 0, 0, 0.55);
+}
+.run-over .sub {
+  margin: 0.4em 0 1.2em;
+  font-size: clamp(13px, 2vh, 17px);
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(220, 200, 170, 0.75);
+}
+.run-over ul {
+  list-style: none;
+  margin: 0 auto 1.4em;
+  padding: 0;
+  display: grid;
+  gap: 0.45em;
+  font-size: clamp(14px, 2.1vh, 19px);
+  letter-spacing: 0.06em;
+}
+.run-over li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1em;
+  padding: 0.45em 0.8em;
+  border-bottom: 1px solid rgba(233, 223, 192, 0.14);
+}
+.run-over li b {
+  font-weight: 500;
+  color: #ffd86a;
+}
+.run-over button {
+  min-height: 48px;
+  padding: 0 1.6em;
+  border: 1px solid rgba(233, 223, 192, 0.55);
+  border-radius: 4px;
+  background: rgba(30, 6, 6, 0.6);
+  color: #f2e6c4;
+  font: 500 clamp(14px, 2.1vh, 18px) 'Oswald', 'Arial Narrow', sans-serif;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.run-over button:active {
+  background: rgba(120, 16, 16, 0.75);
+}
+.run-hud.ended .run-top,
+.run-hud.ended .run-keys,
+.run-hud.ended .run-touch,
+.run-hud.ended .run-dot,
+.run-hud.ended .run-reload {
+  display: none;
+}

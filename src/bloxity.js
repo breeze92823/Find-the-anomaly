@@ -2,7 +2,7 @@
 // here may throw when the SDK is missing: a blocked sdk.bloxity.io leaves the
 // game fully playable on the default avatar and keyboard controls.
 // Docs: https://docs.bloxity.io/#html5
-import { GAME_SLUG, GAME_TITLE, SETTINGS, DEV_MODE, coerceSetting } from './config.js'
+import { GAME_SLUG, GAME_TITLE, PARTY, SETTINGS, DEV_MODE, coerceSetting } from './config.js'
 
 export function sdk() {
   if (DEV_MODE) return null
@@ -145,6 +145,7 @@ export function init() {
     const onLocalhost = /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)
     SDK.init(onLocalhost ? { gameSlug: GAME_SLUG, portalUrl: 'https://bloxity.io' } : { gameSlug: GAME_SLUG })
     SDK.game.loadingStep(`Loading ${GAME_TITLE}`)
+    enableParty()
 
     for (const key of Object.keys(SETTINGS)) {
       const off = SDK.settings.listen(key, (raw) => {
@@ -329,6 +330,49 @@ export function updateRoom(roomId) {
     sdk()?.game?.updateRoom?.(roomId)
   } catch {
     // Ignore.
+  }
+}
+
+// --- Boxity parties (friends launched together) ------------------------
+// party.enable() right after init lets a Boxity party of friends start the game together; the
+// matchmaker seats them in one room (needs a real maxClients: the server's ROOM_MAX_CLIENTS). Each
+// member then reports the room it landed in, so Boxity knows the party was seated.
+function enableParty() {
+  try {
+    sdk()?.party?.enable?.({ maxPartySize: PARTY.maxBoxityParty })
+  } catch {
+    // Older SDK builds have no parties.
+  }
+}
+export function partyJoined(roomId) {
+  try {
+    const p = sdk()?.party
+    if (!p?.getLaunch || !roomId) return
+    Promise.resolve(p.getLaunch())
+      .then((launch) => launch && p.joined?.(roomId))
+      .catch(() => {})
+  } catch {
+    // Ignore.
+  }
+}
+
+// --- Friends ------------------------------------------------------------
+// [{ _id, username, displayName, pfp, presence: { status } }], [] for guests / no SDK / errors.
+export async function getFriends() {
+  try {
+    const list = await sdk()?.social?.getFriends?.()
+    return Array.isArray(list) ? list : []
+  } catch {
+    return []
+  }
+}
+export const canInvite = () => typeof sdk()?.social?.inviteFriend === 'function'
+// Sends a portal invite into this room (updateRoom has already reported it). Resolves true/false.
+export async function inviteFriend(userId) {
+  try {
+    return !!(await sdk().social.inviteFriend(userId))
+  } catch {
+    return false
   }
 }
 

@@ -5,7 +5,8 @@
 // plus one modal window shell that every menu renders into. The left column
 // starts under Boxity's reserved toolbar + chat rectangles (bloxity.onReservedAreas).
 import './hud.css'
-import { ECONOMY } from './config.js'
+import { ECONOMY, TRAIN } from './config.js'
+import { ANOMALIES } from './run/anomalies.js'
 import * as bloxity from './bloxity.js'
 import * as audio from './audio.js'
 import * as store from './store.js'
@@ -20,6 +21,16 @@ const ICONS = {
 }
 
 const coin = '<i></i>'
+const TIER_NAMES = { 1: 'Obvious', 2: 'Medium', 3: 'Subtle', 4: 'Heard' }
+const TRIGGER_ICONS = { tell: '🦴', always: '🧍', blackout: '🌑', watch: '👀', zoom: '🔍', audio: '👂' }
+const TRIGGER_HINTS = {
+  tell: 'It does something now and then. Keep watching.',
+  always: 'Something about it is always wrong.',
+  blackout: 'Only shows when the lights go out.',
+  watch: 'It reacts to being looked at.',
+  zoom: 'Aim straight at it.',
+  audio: 'Listen first. Then watch its head.',
+}
 const fmt = (n) => Math.floor(n).toLocaleString('en-US')
 const el = (tag, cls, html) => {
   const e = document.createElement(tag)
@@ -66,7 +77,14 @@ export function createHud({ onOpenChange } = {}) {
   prompt.appendChild(promptBtn)
   let promptAction = null
   promptBtn.addEventListener('click', () => promptAction?.())
-  const party = el('div', 'hud-party', '<b></b><small></small>')
+  const party = el('div', 'hud-party', '<b></b><small></small><button type="button" class="hud-start"><span></span><i></i></button>')
+  const startBtn = party.querySelector('.hud-start')
+  let onStartToggle = null
+  startBtn.addEventListener('pointerdown', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    onStartToggle?.()
+  })
   const toasts = el('div', 'hud-toasts')
   const fadeEl = el('div', 'hud-fade')
 
@@ -240,10 +258,15 @@ export function createHud({ onOpenChange } = {}) {
     index: {
       title: 'Anomaly Index',
       draw(b) {
-        b.appendChild(el('p', 'hud-note', 'Anomalies you spot on the train are recorded here. Board a platform to start a run.'))
+        const found = store.save.index
+        b.appendChild(el('p', 'hud-note', `Shoot a monster and what gave it away is written here (+${TRAIN.discoverReward} Coins the first time). Found ${found.length} / ${ANOMALIES.length}.`))
         const grid = el('div', 'hud-grid')
-        const names = ['Smiling Poster', 'Extra Door', 'Backwards Clock', 'Red Lights', 'Empty Seat', 'Staring Cat', 'Wrong Station', 'Flickering Exit', 'Twin Passenger', 'Melting Sign', 'Silent Train', 'Upside-down Map']
-        names.forEach((n, i) => grid.appendChild(el('div', 'hud-card locked', `<div class="ico">👁</div><h3>#${String(i + 1).padStart(2, '0')} ???</h3><p>Not found yet</p>`)))
+        ANOMALIES.forEach((a, i) => {
+          const no = `#${String(i + 1).padStart(2, '0')}`
+          const tier = `<span class="hud-tier t${a.tier}">${TIER_NAMES[a.tier]}</span>`
+          if (found.includes(a.id)) grid.appendChild(el('div', 'hud-card', `<div class="ico">${TRIGGER_ICONS[a.trigger]}</div><h3>${no} ${a.name}</h3>${tier}<p>${a.desc}</p>`))
+          else grid.appendChild(el('div', 'hud-card locked', `<div class="ico">👁</div><h3>${no} ???</h3>${tier}<p>${TRIGGER_HINTS[a.trigger]}</p>`))
+        })
         b.appendChild(grid)
       },
     },
@@ -256,6 +279,8 @@ export function createHud({ onOpenChange } = {}) {
           ['Coins earned', fmt(s.coinsEarned)],
           ['Wins', fmt(s.wins)],
           ['Runs played', fmt(s.played)],
+          ['Best wagon', `${s.bestWagon || 0} / ${TRAIN.wagons.length}`],
+          ['Anomalies found', `${store.save.index.length} / ${ANOMALIES.length}`],
           ['Distance walked', `${fmt(s.walked)} m`],
           ['Jumps', fmt(s.jumps)],
           ['Platforms visited', `${s.platforms.length}/5`],
@@ -312,8 +337,9 @@ export function createHud({ onOpenChange } = {}) {
         b.appendChild(el('p', 'hud-note', 'Coins are earned by playing: they can never be bought.'))
         for (const [ico, name, text] of [
           ['🎁', 'Free Chest', `${ECONOMY.freeChest.coins} Coins every ${ECONOMY.freeChest.cooldown / 3600} hours, by the east wall.`],
-          ['📋', 'Daily Quests', 'Three quick quests every day.'],
-          ['🚆', 'Runs', 'Board a platform and spot the anomalies.'],
+          ['📋', 'Daily Quests', 'New quests every day, on the train and in the station.'],
+          ['🚆', 'Runs', 'Every door you open banks Coins: more for time left, a clean wagon and your first clear.'],
+          ['👁', 'Anomaly Index', `+${TRAIN.discoverReward} Coins for each new kind of anomaly you find.`],
         ]) {
           b.appendChild(el('div', 'hud-row', `<div class="ico">${ico}</div><div class="txt"><b>${name}</b><small>${text}</small></div>`))
         }
@@ -404,11 +430,18 @@ export function createHud({ onOpenChange } = {}) {
     triggerPrompt() {
       promptAction?.()
     },
-    party(on, head = '', sub = '') {
+    // choice: { label, hint, onToggle } for the start-wagon switch (null = none).
+    party(on, head = '', sub = '', choice = null) {
       party.classList.toggle('on', on)
       if (on) {
         party.querySelector('b').textContent = head
         party.querySelector('small').textContent = sub
+      }
+      startBtn.style.display = on && choice ? '' : 'none'
+      onStartToggle = choice?.onToggle ?? null
+      if (choice) {
+        startBtn.querySelector('span').textContent = choice.label
+        startBtn.querySelector('i').textContent = choice.hint
       }
     },
     fade(on) {

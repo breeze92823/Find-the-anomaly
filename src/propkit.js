@@ -61,6 +61,11 @@ export function neon(color, k = NEON.k, extra = {}) {
   m.addEventListener('dispose', () => neonMats.delete(m))
   return m
 }
+// The colour a neon material shows when fully lit (for dimming it by a factor).
+export function neonColor(m, out) {
+  const { base, k } = m.userData
+  return out.copy(base).multiplyScalar(neonBloom ? k : Math.min(k, NEON.plainMax))
+}
 export function setNeonBloom(on) {
   neonBloom = on
   for (const m of neonMats) applyNeon(m)

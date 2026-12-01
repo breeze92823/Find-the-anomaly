@@ -656,25 +656,35 @@ function leaderboard(root) {
   g.position.set(x, 0, z)
   g.rotation.y = -Math.PI / 2
   put(g, new BoxGeometry(13.2, 7.4, 0.3), std('#3b3532', { roughness: 0.6, metalness: 0.4 }), 0, 4.9, 0.15)
-  const names = [
-    ['StationMaster', '205,749'], ['LanternPink', '182,175'], ['Coupe597', '164,958'], ['MindTheGap', '141,404'], ['GhostRider', '118,926'],
-  ]
-  const wins = [['Homomaxic', '282'], ['hobby_g4', '186'], ['TicketTaker', '178'], ['piggyhaijd', '173'], ['NightOwl', '152']]
-  const endless = [['AlmostPaul', '654'], ['powpdive', '583'], ['Platform9', '576'], ['Duskbird', '578'], ['Aventrix2', '533']]
-  const nightmare = [['bibternale', '165'], ['NoSleep', '163'], ['Redux', '165'], ['Nesh_Ty', '124'], ['lost_neon', '124']]
-  const t = tex(
-    paintLeaderboard([
-      { title: 'COINS', icon: '◎', rows: names },
-      { title: 'WINS', icon: '♛', rows: wins },
-      { title: 'ENDLESS MODE', icon: '∞', rows: endless },
-      { title: 'ENDLESS NIGHTMARE', icon: '∞', rows: nightmare },
-    ]),
-  )
+  // The rows come from the server (net.js `leaderboard`); until then the screen shows empty slots.
+  const t = tex(paintLeaderboard(boardsFrom(null)))
   const screen = new Mesh(new PlaneGeometry(12.6, 7.38), unlit(t))
   screen.position.set(0, 4.9, 0.32)
   g.add(screen)
   root.add(g)
   solidBox(0.3, 4, 6.6, x, 4, z)
+  // Repaints the screen from the server's { boards: { coins|wins|wagon|found: [{ name, value }] } }.
+  return {
+    setBoards(data) {
+      t.image = paintLeaderboard(boardsFrom(data))
+      t.needsUpdate = true
+    },
+  }
+}
+
+// The four boards the wall screen shows (backend LEADERBOARD_STATS), five rows each.
+const BOARDS = [
+  { stat: 'coins', title: 'COINS EARNED', icon: '◎' },
+  { stat: 'wins', title: 'WINS', icon: '♛' },
+  { stat: 'wagon', title: 'BEST WAGON', icon: '🚆' },
+  { stat: 'found', title: 'ANOMALIES', icon: '👁' },
+]
+function boardsFrom(data) {
+  return BOARDS.map(({ stat, title, icon }) => {
+    const rows = (data?.boards?.[stat] ?? []).slice(0, 5).map((r) => [String(r.name), Number(r.value).toLocaleString('en-US')])
+    while (rows.length < 5) rows.push(['---', '-'])
+    return { title, icon, rows }
+  })
 }
 
 function quests(root, zones) {
@@ -785,7 +795,7 @@ export function buildLobby(scene) {
   centre(root, lamps, fronds)
   const s = shop(root, zones)
   const c = conductor(root, zones)
-  leaderboard(root)
+  const board = leaderboard(root)
   const q = quests(root, zones)
   const ch = chest(root, zones)
   catFrame(root, LOBBY.x0 + 0.05, 6.4, 9, Math.PI / 2, 3)
@@ -805,7 +815,7 @@ export function buildLobby(scene) {
     o.updateMatrix()
   })
 
-  return { root, zones, counters, bays, lamps, fronds, markers, train, chestLid: ch.lid }
+  return { root, zones, counters, bays, lamps, fronds, markers, train, chestLid: ch.lid, setBoards: board.setBoards }
 }
 
 // Merges every static mesh under root (not under a `moving` object, not part of a

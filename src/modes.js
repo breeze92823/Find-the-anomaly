@@ -11,8 +11,16 @@ const listeners = new Set()
 export const getMode = () => mode
 export const isFirstPerson = () => mode === 'player'
 
+// While locked (a run forces first person) every other mode request is ignored.
+let locked = null
+export function lockMode(next) {
+  locked = null
+  if (next) setMode(next)
+  locked = next
+}
+
 export function setMode(next) {
-  if (!MODES.includes(next) || next === mode) return
+  if (!MODES.includes(next) || next === mode || locked) return
   mode = next
   for (const fn of listeners) fn(mode)
 }

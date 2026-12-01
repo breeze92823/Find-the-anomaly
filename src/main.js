@@ -1,16 +1,18 @@
 import { ACESFilmicToneMapping, Clock, Group, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, WebGLRenderer } from 'three'
-import { CAMERA, ECONOMY, graphicsPreset, PHYSICS, RENDER } from './config.js'
+import { CAMERA, ECONOMY, graphicsPreset, PHYSICS, RENDER, SPAWN, SPAWN_FACING } from './config.js'
 import * as bloxity from './bloxity.js'
 import { install as installInput, onKey } from './input.js'
 import { installTouch } from './touch.js'
 import { createPlayerBody, interpolate as interpolatePlayer, player, resetPlayer, respawn } from './player.js'
-import { setCameraSensitivity, syncYawToPlayer, update as updateCamera } from './camera.js'
+import { setCameraSensitivity, setLook, syncYawToPlayer, update as updateCamera } from './camera.js'
 import { onModeChanged, toggleMode } from './modes.js'
+import { createRun } from './run/index.js'
 import { bodyCount, initPhysics, stepPhysics } from './physics.js'
 import { createLobby } from './lobby/index.js'
 import { createHud } from './hud.js'
 import * as audio from './audio.js'
 import * as store from './store.js'
+import { initNet } from './net.js'
 import { createPostFx } from './postfx.js'
 import { setNeonBloom } from './propkit.js'
 import { buildDefaultCharacter, loadBaseCharacter } from './avatar/character.js'
@@ -20,6 +22,7 @@ import { disposeAnimator, makeAnimator } from './avatar/animator.js'
 // Boot order: Bloxity SDK -> renderer -> Rapier (async wasm) -> ground + sky + lighting,
 // player body -> avatar (async, swaps in when ready) -> loop. The SDK is optional at every step.
 let lobby = null
+let run = null
 let renderer = null
 let postfx = null
 
@@ -32,6 +35,7 @@ function applySetting(key, value) {
     renderer.shadowMap.enabled = next.shadows
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, next.dpr))
     lobby?.setShadows(next)
+    run?.setQuality(next)
     postfx?.configure(next)
     setNeonBloom(next.bloom)
     postfx?.setSize(window.innerWidth, window.innerHeight)
@@ -63,6 +67,7 @@ function resize() {
   camera.aspect = window.innerWidth / window.innerHeight
   camera.updateProjectionMatrix()
   lobby?.fx.resize(window.innerHeight * renderer.getPixelRatio(), camera.fov)
+  run?.resize(window.innerHeight * renderer.getPixelRatio(), camera.fov)
 }
 window.addEventListener('resize', resize)
 resize()
@@ -81,17 +86,56 @@ const teleportTo = (x, y, z, facing = player.facing) => {
   resetPlayer({ x, y, z }, facing)
   syncYawToPlayer()
 }
-lobby = createLobby({ scene, renderer, preset, hud, player, teleport: teleportTo })
-resize()
-
-// Walk Speed upgrade: +5% per level on walk and sprint.
+// Walk Speed upgrade: +5% per level on walk and sprint. A run sets its own
+// (slower, indoor) speeds on top through setSpeeds; null hands back the lobby's.
 const BASE_SPEED = { walk: PHYSICS.walkSpeed, sprint: PHYSICS.sprintSpeed }
 const speedUpgrade = ECONOMY.upgrades.find((u) => u.id === 'speed')
-store.onChange(() => {
+let runSpeeds = null
+function applySpeeds() {
   const k = 1 + 0.05 * store.upgradeLevel(speedUpgrade.id)
-  PHYSICS.walkSpeed = BASE_SPEED.walk * k
-  PHYSICS.sprintSpeed = BASE_SPEED.sprint * k
+  PHYSICS.walkSpeed = (runSpeeds ? runSpeeds[0] : BASE_SPEED.walk) * k
+  PHYSICS.sprintSpeed = (runSpeeds ? runSpeeds[1] : BASE_SPEED.sprint) * k
+}
+store.onChange(applySpeeds)
+const setSpeeds = (walk, sprint) => {
+  runSpeeds = walk == null ? null : [walk, sprint]
+  applySpeeds()
+}
+
+// --- Scenes: the lobby, and the metro wagon a run takes place in ---------------
+let activeScene = scene
+let lobbyExposure = 1
+function useScene(next) {
+  activeScene = next
+  postfx.setScene(next)
+}
+run = createRun({
+  renderer,
+  camera,
+  preset,
+  player,
+  teleport: teleportTo,
+  hud,
+  postfx,
+  setSpeeds,
+  onExit: () => {
+    useScene(scene)
+    renderer.toneMappingExposure = lobbyExposure
+    teleportTo(SPAWN.x, SPAWN.y, SPAWN.z, SPAWN_FACING)
+  },
 })
+function boardTrain(bay, startAt = 1) {
+  lobbyExposure = renderer.toneMappingExposure
+  useScene(run.scene)
+  run.enter({ startAt })
+  setTimeout(() => hud.fade(false), 250)
+}
+lobby = createLobby({ scene, renderer, preset, hud, player, teleport: teleportTo, onBoard: boardTrain })
+resize()
+initNet({
+  setLeaderboard: (data) => lobby.setBoards(data),
+  replaced: () => hud.toast('Opened in another tab: reload to play here.', true),
+}) // saves + the lobby's leaderboards (../Find-the-anomaly-backend)
 
 // --- Player avatar ----------------------------------------------------------
 // The Bloxity base rig (player.glb; procedural fallback if it fails), dressed
@@ -140,7 +184,7 @@ bloxity.subscribeAuth((s) => {
 })
 bloxity.onAvatarChanged(loadAvatar)
 bloxity.onProportionsChanged(() => applyProportions(avatar, bloxity.getProportions()))
-bloxity.onRespawnRequest(respawn)
+bloxity.onRespawnRequest(() => respawnHere())
 
 // --- Modes + keys --------------------------------------------------------------
 onModeChanged((mode) => {
@@ -148,9 +192,14 @@ onModeChanged((mode) => {
 })
 onKey('KeyV', toggleMode)
 onKey('KeyE', () => lobby.interact())
+onKey('KeyF', () => run.ping())
+onKey('KeyC', () => run.toggleCrouch())
+onKey('KeyQ', () => run.scan())
 onKey('KeyM', () => hud.toast(audio.toggleMuted() ? 'Sound off (M)' : 'Sound on (M)'))
-onKey('KeyR', respawn)
-installTouch({ mode: toggleMode, respawn })
+const respawnHere = () => (run.active ? run.respawn() : respawn())
+onKey('KeyR', respawnHere)
+onKey('KeyT', () => lobby.toggleStart())
+installTouch({ mode: toggleMode, respawn: respawnHere })
 
 // --- Loop -------------------------------------------------------------------
 const clock = new Clock()
@@ -174,7 +223,8 @@ renderer.setAnimationLoop(() => {
   })
 
   updateCamera(camera, dt)
-  lobby.update(dt, camera)
+  if (run.active) run.update(dt)
+  else lobby.update(dt, camera)
   postfx.render()
 
   // Loading ends once the scene has drawn and the avatar has had its chance (max ~5 s).
@@ -191,5 +241,5 @@ window.addEventListener('beforeunload', bloxity.teardown)
 
 // Dev-only console hook, e.g. __game.teleport(-24, 0, 6, Math.PI / 2)
 if (import.meta.env.DEV) {
-  window.__game = { player, scene, renderer, camera, postfx, bodies: bodyCount, toggleMode, teleport: teleportTo, hud, store, lobby }
+  window.__game = { player, scene, renderer, camera, postfx, bodies: bodyCount, toggleMode, teleport: teleportTo, hud, store, lobby, run, board: boardTrain, setLook }
 }

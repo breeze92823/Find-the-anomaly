@@ -1,8 +1,18 @@
-// The player's save: coins, owned items, upgrade levels, quest progress and
-// stats, kept in localStorage (no server yet). Everything is bought with Coins.
+// The player's save: coins, owned items, upgrade levels, quest progress and stats. Everything is
+// bought with Coins. Where it lives is net.js's job: a signed-in player's save is on the game
+// server (../Find-the-anomaly-backend, `PlayerDoc`); guests and offline play keep it in this
+// browser. This module only holds the state, tells net.js when it changed (onDirty) and takes a
+// loaded one (hydrate).
 import { ECONOMY } from './config.js'
 
-const today = () => new Date().toISOString().slice(0, 10)
+// The server's clock (net.js sets the offset from `serverTime`): the free chest cooldown and the
+// quest day run on it, so changing the device clock gains nothing.
+let clockOffset = 0
+export const now = () => Date.now() + clockOffset
+export function setClock(serverTime) {
+  if (typeof serverTime === 'number' && Number.isFinite(serverTime)) clockOffset = serverTime - Date.now()
+}
+const today = () => new Date(now()).toISOString().slice(0, 10)
 
 function fresh() {
   return {
@@ -15,24 +25,29 @@ function fresh() {
     stats: { walked: 0, jumps: 0, coinsEarned: 0, played: 0, wins: 0, platforms: [] },
     starterPack: false,
     conductorBundle: false,
+    index: [], // anomaly ids found (run/anomalies.js)
+    cleared: [], // wagon numbers cleared at least once (first-clear bonus)
   }
 }
 
-function load() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(ECONOMY.storageKey))
-    if (raw && typeof raw === 'object') {
-      const base = fresh()
-      return { ...base, ...raw, stats: { ...base.stats, ...raw.stats }, quests: { ...base.quests, ...raw.quests } }
-    }
-  } catch {
-    // Blocked or corrupt storage: start over.
-  }
-  return fresh()
-}
+// `save` is exported and read everywhere, so it is replaced in place, never reassigned.
+export const save = fresh()
 
-export const save = load()
-if (save.quests.day !== today()) save.quests = { day: today(), progress: {}, claimed: {} }
+// The keys the server stores (backend PlayerDoc): what snapshot() sends and hydrate() takes.
+const KEYS = Object.keys(fresh())
+export const snapshot = () => JSON.parse(JSON.stringify(save))
+// Loads a saved doc (the server's, or this browser's); null / junk starts over. Unknown keys are ignored.
+export function hydrate(raw) {
+  const base = fresh()
+  const src = raw && typeof raw === 'object' ? raw : {}
+  for (const k of KEYS) delete save[k]
+  Object.assign(save, base)
+  for (const k of KEYS) if (src[k] !== undefined) save[k] = src[k]
+  save.stats = { ...base.stats, ...src.stats }
+  save.quests = { ...base.quests, ...src.quests }
+  if (save.quests.day !== today()) save.quests = { day: today(), progress: {}, claimed: {} }
+  for (const fn of listeners) fn(save)
+}
 
 const listeners = new Set()
 export function onChange(fn) {
@@ -41,17 +56,12 @@ export function onChange(fn) {
   return () => listeners.delete(fn)
 }
 
-let pending = 0
+// net.js: called (after every change) so it can queue a save.
+let dirty = () => {}
+export const onDirty = (fn) => (dirty = fn)
 function commit() {
   for (const fn of listeners) fn(save)
-  clearTimeout(pending)
-  pending = setTimeout(() => {
-    try {
-      localStorage.setItem(ECONOMY.storageKey, JSON.stringify(save))
-    } catch {
-      // Storage blocked: this session only.
-    }
-  }, 250)
+  dirty()
 }
 
 export function addCoins(n) {
@@ -90,6 +100,18 @@ export function buyUpgrade(u) {
   return true
 }
 
+// Stats: add to a counter, or keep the best value seen.
+export function stat(key, n = 1) {
+  save.stats[key] = (save.stats[key] || 0) + n
+  commit()
+}
+export function best(key, value) {
+  if (value <= (save.stats[key] || 0)) return false
+  save.stats[key] = value
+  commit()
+  return true
+}
+
 export function flag(key, value = true) {
   save[key] = value
   commit()
@@ -97,12 +119,12 @@ export function flag(key, value = true) {
 
 // Free chest: seconds left until it can be claimed again (0 = ready).
 export function chestWait() {
-  const ms = save.chestAt + ECONOMY.freeChest.cooldown * 1000 - Date.now()
+  const ms = save.chestAt + ECONOMY.freeChest.cooldown * 1000 - now()
   return Math.max(0, Math.ceil(ms / 1000))
 }
 export function claimChest() {
   if (chestWait() > 0) return 0
-  save.chestAt = Date.now()
+  save.chestAt = now()
   addCoins(ECONOMY.freeChest.coins)
   return ECONOMY.freeChest.coins
 }
@@ -116,7 +138,28 @@ export function track(id, amount = 1) {
   if (id === 'walk') save.stats.walked += amount
   if (id === 'jump') save.stats.jumps += amount
   save.quests.progress[id] = (save.quests.progress[id] || 0) + amount
-  if (id === 'jump' || Math.floor(save.stats.walked) % 10 === 0) commit()
+  if (id !== 'walk' || Math.floor(save.stats.walked) % 10 === 0) commit()
+}
+// Quests that count the best value reached (e.g. the furthest wagon today).
+export function trackMax(id, value) {
+  if (value <= (save.quests.progress[id] || 0)) return
+  save.quests.progress[id] = value
+  commit()
+}
+
+// The Anomaly Index: true the first time an anomaly kind is found.
+export function discover(id) {
+  if (save.index.includes(id)) return false
+  save.index.push(id)
+  commit()
+  return true
+}
+// True the first time wagon n (1-based) is cleared.
+export function firstClear(n) {
+  if (save.cleared.includes(n)) return false
+  save.cleared.push(n)
+  commit()
+  return true
 }
 export function visitPlatform(n) {
   const list = (save.quests.progress.visit ||= [])
