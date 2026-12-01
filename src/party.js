@@ -41,6 +41,8 @@ export function createParty({ hud, ui, onBoard, onReboard }) {
   let joined = -1 // bay the server (or the local flow) has us in
   let leader = false
   let boarding = false
+  let sawDeciding = false // the room state has shown my bay as deciding since the window opened
+  let openedAt = 0
 
   // --- Room wiring ------------------------------------------------------------------
   onRoom((r) => {
@@ -86,6 +88,8 @@ export function createParty({ hud, ui, onBoard, onReboard }) {
 
   // --- Create Party window --------------------------------------------------------
   function openWindow() {
+    sawDeciding = false
+    openedAt = Date.now()
     ui.open({
       cancelAt: () => (online() ? bay(joined)?.cancelAt ?? 0 : local[joined]?.cancelAt ?? 0) - now(),
       checkpoint: checkpointOpen() ? TRAIN.checkpoint : 0,
@@ -212,7 +216,11 @@ export function createParty({ hud, ui, onBoard, onReboard }) {
     update() {
       if (room?.state?.serverTime) clockOffset = room.state.serverTime - Date.now()
       // The deciding window must not outlive the bay (server reset it, someone else got it).
-      if (joined >= 0 && leader && bay(joined).phase !== 'deciding' && ui.isOpen()) ui.close()
+      // (`bayJoined` can arrive before the state patch that shows the bay as deciding: wait for it.)
+      if (joined >= 0 && leader && ui.isOpen()) {
+        if (bay(joined).phase === 'deciding') sawDeciding = true
+        else if (sawDeciding || Date.now() - openedAt > 3000) ui.close()
+      }
       if (online() || joined < 0) return
       // Offline timers.
       const b = local[joined]
