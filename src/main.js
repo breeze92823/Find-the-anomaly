@@ -238,7 +238,13 @@ run = createRun({
     lobby?.landed()
   },
 })
-onRoom((room) => room?.onMessage('team', (m) => m?.type === 'kill' && run.teamKill(m.wagon, m.index, m.from)))
+onRoom((room) =>
+  room?.onMessage('team', (m) => {
+    if (m?.type === 'kill') run.teamKill(m.wagon, m.index, m.from)
+    // A teammate still hunting left the run: wagons from `at` are dressed for `size` players.
+    else if (m?.type === 'left') run.teamLeft(m.size, m.at, m.from)
+  }),
+)
 
 // opts (party.js `board`): { bay, partyId, seed, difficulty, endless, startAt, size, friends, members }.
 const runOpts = (opts) => ({ startAt: opts.startAt ?? 1, difficulty: opts.difficulty, endless: opts.endless, seed: opts.seed, size: opts.size, friends: opts.friends, bay: opts.bay ?? 0, partyId: opts.partyId ?? '' })

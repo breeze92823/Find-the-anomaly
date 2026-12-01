@@ -872,6 +872,7 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
       return state.spectating
     },
     teamKill: (wagonIndex, index, from) => state.active && game.teamKill(wagonIndex, index, from),
+    teamLeft: (size, at, from) => state.active && game.teamLeft(size, at, from),
     get wagonIndex() {
       return game.state.wagon
     },

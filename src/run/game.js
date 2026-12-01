@@ -58,7 +58,8 @@ const ease = (k) => {
 // every teammate's wagons are dressed alike; 0 = random), size (party size: 3+ rides with more
 // passengers), friends (Friends Only: +Coins per friend).
 // onWagon(i) reports the wagon booted (net: runState); onTeamKill(wagon, index) a monster this player
-// shot (net: team kill); teamKill(wagon, index, from) plays a teammate's kill here.
+// shot (net: team kill); teamKill(wagon, index, from) plays a teammate's kill here; teamLeft(size, at,
+// from) a teammate still hunting left the run: wagons from index `at` are dressed for `size` players.
 // teamAlive() = teammates still hunting (not out, not finished); onStatus(s) reports this player's
 // run status (net: runStatus "ready" | "out" | "won" | "lost"); onOut() this player is out and a
 // teammate is still hunting (spectate); onEnd(summary) the run is over for this player (results).
@@ -68,7 +69,16 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
   const door = wagon.frontDoor
   const TRAIN_LEN = TRAIN.wagons.length
   let total = TRAIN_LEN // wagons in this run (tutorial: fewer; endless: Infinity)
-  const R = { difficulty: 'normal', endless: false, seed: 0, passengers: 1, size: 1, friends: 0, team: false, tutorial: false, bay: 0 }
+  const R = { difficulty: 'normal', endless: false, seed: 0, passengers: 1, size: 1, friends: 0, team: false, tutorial: false, bay: 0, seats: [] }
+  // Party size wagon i is dressed for: the size at departure, lowered from the wagon the server
+  // named each time a teammate who was still hunting left (R.seats: [{ at, size }], same for every
+  // teammate). Players who are out (wrong shot) never lower it.
+  const sizeAt = (i) => {
+    let n = R.size
+    for (const s of R.seats) if (i >= s.at) n = Math.min(n, s.size)
+    return n
+  }
+  const crowd = (n) => PARTY.passengers[Math.min(n, PARTY.passengers.length) - 1] ?? 1
   const diff = () => DIFFICULTY[R.difficulty] ?? DIFFICULTY.normal
   // Endless: past the engine car the train loops its last cars, each lap with less time.
   const loopLen = Math.min(ENDLESS.loopWagons, TRAIN_LEN)
@@ -174,7 +184,8 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
     let monsters = base.monsters
     // Big parties deep in the train: more of them (TRAIN.teamScale; same for every teammate).
     const T = TRAIN.teamScale
-    if (R.size >= T.size && i + 1 >= T.from) {
+    const size = sizeAt(S.wagon)
+    if (size >= T.size && i + 1 >= T.from) {
       monsters += T.monsters
       decoys += T.decoys
     }
@@ -189,7 +200,7 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
       window: Math.max(F.window, base.window * kWin),
       decoys: Math.max(0, decoys),
       monsters,
-      riders: Math.round(base.riders * R.passengers),
+      riders: Math.round(base.riders * crowd(size)),
     }
     lvlFor = S.wagon
     return lvl
@@ -221,9 +232,11 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
     let r = seed
     const rnd = () => ((r = (r * 1664525 + 1013904223) >>> 0) / 4294967296)
     const monsters = []
-    for (let i = 0; i < w.monsters; i++) monsters.push(S.forced?.[i] ?? pickAnomalies(w.tiers, w.anomalies, rnd, monsters.flat()))
+    for (let i = 0; i < w.monsters; i++) monsters.push(S.forced?.[i] ?? pickAnomalies(w.tiers, w.anomalies, rnd, monsters.flat(), w.kinds))
     S.forced = null
     passengers.populate(seed, { riders: w.riders, monsters, decoys: w.decoys })
+    // The first cars exaggerate every pose (TRAIN.wagons[].boost), for every party size.
+    for (const m of passengers.monsters) m.boost = w.boost ?? 1
     setMood?.(mood(), rnd, isBoss())
     ride.brake = 0
     S.braking = -1
@@ -279,8 +292,9 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
     R.endless = !!opts.endless && R.difficulty !== 'tutorial'
     R.seed = opts.seed | 0
     const size = Math.max(1, opts.size | 0 || 1)
-    R.passengers = PARTY.passengers[Math.min(size, PARTY.passengers.length) - 1] ?? 1
+    R.passengers = crowd(size)
     R.size = size
+    R.seats = []
     R.friends = Math.max(0, opts.friends | 0)
     R.team = size > 1
     R.tutorial = R.difficulty === 'tutorial'
@@ -587,6 +601,17 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
     if (S.phase !== 'hunt' && S.phase !== 'boot') return
     hud.hint(`${from} got one.`, 2.5)
     startReveal(m)
+  }
+
+  // A teammate who was still hunting left (quit, cashed out, disconnected): from wagon `at` on, the
+  // cars are dressed for `size` players (fewer riders; no big-party extras under TRAIN.teamScale.size).
+  function teamLeft(size, at, from = 'A teammate') {
+    if (!R.team || !(size >= 1) || !(at >= 0)) return
+    const before = sizeAt(Math.max(at, S.wagon + 1))
+    R.seats.push({ at: at | 0, size: size | 0 })
+    if (S.phase === 'over' || S.phase === 'won') return
+    const lighter = sizeAt(Math.max(at, S.wagon + 1)) < before
+    hud.hint(lighter ? `${from} left the train. The next cars are emptier.` : `${from} left the train.`, 3.5)
   }
 
   function startReveal(m) {
@@ -1216,6 +1241,7 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
     update,
     shot,
     teamKill,
+    teamLeft,
     spectateWagon,
     endSpectating,
     revive,

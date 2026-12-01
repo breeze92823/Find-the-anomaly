@@ -320,7 +320,8 @@ export const LOBBY = {
 export const PARTY = {
   sizes: [1, 2, 3, 4],
   // Riders per wagon x this, by the party's size when it departs (index 0 = solo). Players who are
-  // out later do not change it: a team that loses people has a harder train.
+  // out later do not change it: a team that loses people has a harder train. A teammate still
+  // hunting who LEAVES the run (quit, cash out, disconnect) lowers it for the wagons ahead.
   passengers: [1, 1.25, 1.5, 1.75],
   friendCoinBonus: 0.05, // Friends Only: +5% Coins per friend in the party
   decide: 30, // s before the Create Party window auto-cancels (server DECIDE_MS)
@@ -571,22 +572,29 @@ export const TRAIN = {
   //   oneAtATime each blackout reveals only one monster (the one shown least), taking turns
   //   blackout   the lights die: first (s in), gap [min, max] (s), len (s)
   //   reward     Coins banked when the door opens
-  // The curve (Normal) is exponential and walls off the end: the target fail chance per wagon
-  // for a new, un-upgraded player is 2% x 1.6^(w-1) (W1 2%, W5 13%, W7 34%, W8 54%, W9 85%,
-  // engine ~99%). W1-5 stay friendly (window 3.5 s down to 1.6 s, time 120 x 0.94^(w-1)); from W6
-  // the windows get very short, blackouts longer and more often, decoys pile up. The engine is meant
-  // for skill + gear (Sharp Eyes 6, Flashlight, Polaroid, Lucky Clover: GEAR): the median player
-  // first clears it after ~10 h. Rewards x1.4 per wagon. Re-tune from playtest fail rates.
+  //   kinds      (optional) only these anomalies, the most readable ones, for the first cars
+  //   boost      (optional) poses exaggerated by this much (necks longer, heads further round)
+  // The curve (Normal) is exponential: very easy at the rear, walling off at the engine. Target
+  // fail chance per wagon for a new, un-upgraded player is 1% x 1.75^(w-1) (W1 well under 1%, W3 3%, W5 9%,
+  // W7 29%, W8 50%, W9 88%, engine ~99%). The window shrinks about x0.76 per
+  // wagon from W2 (6.5 s at W1, 3.8 s at W2, down to
+  // the 0.45 s floor). W1-3 are the hook: few riders, a blackout soon after boarding and every
+  // ~15 s, only the loudest anomalies (kinds) and exaggerated poses (boost). This table is the
+  // same for every party size (solo and teams of 2-4): only teamScale adds to it, from W7. The
+  // engine is meant for skill + gear (Sharp Eyes 6, Flashlight, Polaroid, Lucky Clover: GEAR): the
+  // median player first clears it after ~10 h. Rewards x1.4 per wagon. Re-tune from playtest.
   wagons: [
-    { riders: 5, monsters: 1, tiers: [1], anomalies: 3, decoys: 0, time: 120, window: 3.5, blackout: { first: 14, gap: [26, 32], len: 2.8 }, reward: 10 },
-    { riders: 6, monsters: 1, tiers: [1], anomalies: 2, decoys: 0, time: 113, window: 2.9, blackout: { first: 14, gap: [24, 30], len: 2.6 }, reward: 14 },
-    { riders: 7, monsters: 1, tiers: [1], anomalies: 2, decoys: 0, time: 106, window: 2.4, blackout: { first: 12, gap: [22, 28], len: 2.4 }, reward: 20 },
-    { riders: 8, monsters: 1, tiers: [1, 2], anomalies: 2, decoys: 1, time: 100, window: 1.95, blackout: { first: 12, gap: [20, 30], len: 2.2 }, reward: 27 },
-    { riders: 9, monsters: 1, tiers: [1, 2], anomalies: 1, decoys: 1, time: 94, window: 1.6, blackout: { first: 11, gap: [20, 30], len: 2.1 }, reward: 38 },
-    { riders: 10, monsters: 1, tiers: [2], anomalies: 1, decoys: 3, time: 85, window: 1.15, blackout: { first: 11, gap: [16, 24], len: 2.0 }, reward: 54 },
-    { riders: 11, monsters: 1, tiers: [2, 3], anomalies: 1, decoys: 4, time: 78, window: 0.85, blackout: { first: 10, gap: [14, 22], len: 2.2 }, reward: 75 },
-    { riders: 11, monsters: 2, tiers: [3], anomalies: 1, decoys: 5, time: 70, window: 0.65, oneAtATime: true, blackout: { first: 10, gap: [13, 20], len: 2.3 }, reward: 105 },
-    { riders: 12, monsters: 2, tiers: [3, 4], anomalies: 1, decoys: 7, time: 62, window: 0.5, oneAtATime: true, blackout: { first: 9, gap: [12, 18], len: 2.4 }, reward: 148 },
+    // W1 is the first thing a new player meets: 3 riders, the monster shows all four loud kinds at
+    // once, big poses, the lights go out ~6 s in (TRAIN.blackoutGrace) and again ~11 s after each return, and each window lasts 6.5 s.
+    { riders: 3, monsters: 1, tiers: [1], kinds: ['darkface', 'eyes', 'hands', 'neck'], boost: 1.5, anomalies: 4, decoys: 0, time: 135, window: 6.5, blackout: { first: 5, gap: [10, 12], len: 2.0 }, reward: 10 },
+    { riders: 5, monsters: 1, tiers: [1], kinds: ['darkface', 'eyes', 'hands', 'neck', 'turn'], boost: 1.2, anomalies: 3, decoys: 0, time: 115, window: 3.8, blackout: { first: 8, gap: [15, 19], len: 2.4 }, reward: 14 },
+    { riders: 6, monsters: 1, tiers: [1], boost: 1.1, anomalies: 2, decoys: 0, time: 108, window: 2.9, blackout: { first: 10, gap: [18, 24], len: 2.3 }, reward: 20 },
+    { riders: 8, monsters: 1, tiers: [1, 2], anomalies: 2, decoys: 1, time: 100, window: 2.2, blackout: { first: 11, gap: [20, 28], len: 2.2 }, reward: 27 },
+    { riders: 9, monsters: 1, tiers: [1, 2], anomalies: 1, decoys: 2, time: 94, window: 1.65, blackout: { first: 11, gap: [20, 30], len: 2.1 }, reward: 38 },
+    { riders: 10, monsters: 1, tiers: [2], anomalies: 1, decoys: 3, time: 85, window: 1.25, blackout: { first: 11, gap: [16, 24], len: 2.0 }, reward: 54 },
+    { riders: 11, monsters: 1, tiers: [2, 3], anomalies: 1, decoys: 4, time: 78, window: 0.95, blackout: { first: 10, gap: [14, 22], len: 2.2 }, reward: 75 },
+    { riders: 11, monsters: 2, tiers: [3], anomalies: 1, decoys: 5, time: 70, window: 0.7, oneAtATime: true, blackout: { first: 10, gap: [13, 20], len: 2.3 }, reward: 105 },
+    { riders: 12, monsters: 2, tiers: [3, 4], anomalies: 1, decoys: 7, time: 62, window: 0.55, oneAtATime: true, blackout: { first: 9, gap: [12, 18], len: 2.4 }, reward: 148 },
     { boss: true, riders: 12, monsters: 3, tiers: [2, 3], anomalies: 1, decoys: 8, time: 80, window: 0.45, oneAtATime: true, blackout: { first: 9, gap: [12, 18], len: 2.4 }, reward: 300 },
   ],
   // Parties of `size`+ from wagon `from` on: more monsters and decoys (four pairs of eyes must not

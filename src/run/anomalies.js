@@ -289,8 +289,9 @@ export const BY_ID = Object.fromEntries(ANOMALIES.map((a) => [a.id, a]))
 // Picks `count` different anomalies for a monster from the allowed tiers
 // (weighted), avoiding the ones in `avoid` (another monster in the same car)
 // when it can. rnd: seeded random.
-export function pickAnomalies(tiers, count, rnd, avoid = []) {
-  const pool = ANOMALIES.filter((a) => tiers.includes(a.tier))
+// kinds (optional): only these ids (the easy first wagons, TRAIN.wagons[].kinds).
+export function pickAnomalies(tiers, count, rnd, avoid = [], kinds = null) {
+  const pool = ANOMALIES.filter((a) => tiers.includes(a.tier) && (!kinds || kinds.includes(a.id)))
   const pickFrom = (list) => {
     let total = 0
     for (const a of list) total += a.weight

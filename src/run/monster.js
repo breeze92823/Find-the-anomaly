@@ -315,6 +315,7 @@ export function createMonster(f, rnd, onEvent, ids = []) {
     beamT: 0,
     beamed: false,
     episodes: 0, // reveal windows it has had this wagon
+    boost: 1, // pose exaggeration (game.js sets it from TRAIN.wagons[].boost: the easy first cars)
     get mode() {
       return st.mode
     },
@@ -394,16 +395,18 @@ export function createMonster(f, rnd, onEvent, ids = []) {
           life.jerk = out.armJerk
         }
         // The window is already shaped (snaps in and out), so the pose follows it directly.
-        k.stretch = out.stretch
-        k.turn = out.turn
-        k.tilt = out.tilt
-        k.nod = out.nod
+        // The easy first cars push the bends further (api.boost), within what still reads.
+        const B = api.boost
+        k.stretch = out.stretch * B
+        k.turn = Math.max(-Math.PI, Math.min(Math.PI, out.turn * B))
+        k.tilt = Math.max(-1.5, Math.min(1.5, out.tilt * B))
+        k.nod = out.nod * B
         k.jaw = out.jaw
         k.face = out.face
         k.eyes = out.eyes
         k.mouth = out.mouth
         k.extra = out.extra
-        k.lift = out.lift
+        k.lift = out.lift * B
         k.grow = out.grow
         k.stareK = out.stareK
         k.claws = out.extra
