@@ -14,7 +14,6 @@ const bus = {}
 const noise = {}
 let voices = 0
 const lastPlayed = new Map()
-let lobbyAmb = null
 let verbIn = null
 let hallIn = null // long hall reverb for the score and the stingers
 let masterLP = null
@@ -69,10 +68,10 @@ function start() {
   comp.release.value = 0.25
   const limiter = ctx.createDynamicsCompressor()
   limiter.threshold.value = -6
-  limiter.knee.value = 0
+  limiter.knee.value = 2
   limiter.ratio.value = 20
-  limiter.attack.value = 0.002
-  limiter.release.value = 0.1
+  limiter.attack.value = 0.003
+  limiter.release.value = 0.15
   const lp = ctx.createBiquadFilter()
   lp.type = 'lowpass'
   lp.frequency.value = AUDIO.lowpass
@@ -81,22 +80,29 @@ function start() {
   master = ctx.createGain()
   master.gain.value = muted ? 0 : AUDIO.volume
   // Soft clipper last: when many sounds stack, peaks round off instead of
-  // hard-clipping into crackle.
+  // hard-clipping into crackle. It is exactly linear below SOFT_KNEE, so normal
+  // levels pass untouched (the old full-range tanh curve coloured every sound).
+  // The shaper only sees -1..1, so the signal is halved going in and the curve
+  // maps that back up: it handles peaks up to 2.0 before the browser clamps.
+  const pre = ctx.createGain()
+  pre.gain.value = 0.5
   const clip = ctx.createWaveShaper()
-  const curve = new Float32Array(2048)
-  for (let i = 0; i < curve.length; i++) curve[i] = Math.tanh((i / (curve.length - 1)) * 2 - 1) / Math.tanh(1)
+  const SOFT_KNEE = 0.8
+  const curve = new Float32Array(4097)
+  for (let i = 0; i < curve.length; i++) {
+    const x = ((i / (curve.length - 1)) * 2 - 1) * 2
+    const a = Math.abs(x)
+    const y = a <= SOFT_KNEE ? a : SOFT_KNEE + (1 - SOFT_KNEE) * Math.tanh((a - SOFT_KNEE) / (1 - SOFT_KNEE))
+    curve[i] = Math.sign(x) * y
+  }
   clip.curve = curve
-  clip.oversample = '4x'
-  lp.connect(comp).connect(limiter).connect(master).connect(clip).connect(ctx.destination)
+  clip.oversample = '2x'
+  lp.connect(comp).connect(limiter).connect(master).connect(pre).connect(clip).connect(ctx.destination)
   for (const [name, level] of [['ui', AUDIO.ui], ['sfx', AUDIO.sfx], ['amb', AUDIO.ambience], ['step', AUDIO.footstep], ['ride', AUDIO.ride], ['train', AUDIO.ride * AUDIO.train], ['music', AUDIO.music], ['scare', AUDIO.scare]]) {
     bus[name] = ctx.createGain()
     bus[name].gain.value = level
     bus[name].connect(lp)
   }
-  // The lobby's own ambience sits under one gain so a run can fade it out.
-  lobbyAmb = ctx.createGain()
-  lobbyAmb.gain.value = inRide ? 0 : 1
-  lobbyAmb.connect(bus.amb)
   // Small metal-box reverb for the wagon (shots, voices): synthetic impulse response.
   verbIn = ctx.createGain()
   const conv = ctx.createConvolver()
@@ -109,7 +115,6 @@ function start() {
   noise.white = makeNoise('white', 2)
   noise.pink = makeNoise('pink', 6)
   noise.brown = makeNoise('brown', 6)
-  startAmbience()
   if (inRide) startRide()
   if (wantMusic) startMusic()
 }
@@ -166,9 +171,14 @@ function voice(name, gap, life, busName, build, pan = 0, critical = false) {
   const now = ctx.currentTime
   if (now - (lastPlayed.get(name) ?? -1) < gap) return
   if (voices >= AUDIO.maxVoices && !critical) return
+  // Even the scares have a ceiling: past it a pile-up only turns into mush.
+  if (voices >= AUDIO.maxVoices + AUDIO.maxCritical) return
   lastPlayed.set(name, now)
   voices++
   const out = ctx.createGain()
+  // Auto-mix: each sound already playing pulls a new one down a little, so a burst of
+  // stacked one-shots (shot + stinger + shriek + relay...) does not slam the limiter.
+  out.gain.value = 1 / Math.sqrt(1 + AUDIO.stackDuck * (voices - 1))
   let node = out
   if (pan && ctx.createStereoPanner) {
     const p = ctx.createStereoPanner()
@@ -178,17 +188,25 @@ function voice(name, gap, life, busName, build, pan = 0, critical = false) {
   }
   node.connect(bus[busName])
   build(now + 0.005, out)
+  // Free the slot when it is done, but fade before disconnecting: a voice still
+  // ringing (a long tail) must never be chopped off with a click.
   setTimeout(() => {
     voices--
-    out.disconnect()
+    if (!ctx) return
+    out.gain.cancelScheduledValues(ctx.currentTime)
+    out.gain.setTargetAtTime(0, ctx.currentTime, 0.02)
+    setTimeout(() => out.disconnect(), 200)
   }, (life + 0.1) * 1000)
 }
 
-// Envelope: quick attack, exponential-ish decay (no clicks at either end).
+// Envelope: quick attack, exponential-ish decay, then a short fade to true zero
+// before the source stops (setTargetAtTime alone leaves ~2% of the peak, which
+// clicked when the oscillator was cut).
 function env(param, t, peak, attack, decay) {
   param.setValueAtTime(0.0001, t)
   param.linearRampToValueAtTime(peak, t + attack)
   param.setTargetAtTime(0.0001, t + attack, decay / 4)
+  param.setTargetAtTime(0, t + attack + decay, 0.012)
 }
 
 function tone(out, t, freq, { type = 'sine', peak = 0.3, attack = 0.005, decay = 0.3, glide = 0 } = {}) {
@@ -220,43 +238,8 @@ function burst(out, t, { kind = 'white', type = 'bandpass', freq = 1000, q = 1, 
   s.stop(t + attack + decay + 0.1)
 }
 
-// --- Ambience: room tone, ventilation, a slow mains hum and distant train passes ---
-function loop(kind, filterType, freq, q, level, dest = null) {
-  const s = ctx.createBufferSource()
-  s.buffer = noise[kind]
-  s.loop = true
-  const f = ctx.createBiquadFilter()
-  f.type = filterType
-  f.frequency.value = freq
-  f.Q.value = q
-  const g = ctx.createGain()
-  g.gain.value = 0
-  g.gain.setTargetAtTime(level, ctx.currentTime, 1.5) // fade in
-  s.connect(f).connect(g).connect(dest ?? lobbyAmb)
-  s.start()
-  return { g, f, s }
-}
-
-function startAmbience() {
-  loop('brown', 'lowpass', 220, 0.6, AUDIO.roomTone) // the hall's low room tone
-  const vent = loop('pink', 'bandpass', 700, 0.5, 0.18) // air handling
-  // Slow drift on the vent so it breathes instead of droning.
-  const lfo = ctx.createOscillator()
-  lfo.frequency.value = 0.07
-  const depth = ctx.createGain()
-  depth.gain.value = 0.06
-  lfo.connect(depth).connect(vent.g.gain)
-  lfo.start()
-  // Soft 100 Hz light-fixture hum, barely there.
-  const hum = ctx.createOscillator()
-  hum.frequency.value = 100
-  const hg = ctx.createGain()
-  hg.gain.value = 0
-  hg.gain.setTargetAtTime(0.025, ctx.currentTime, 2)
-  hum.connect(hg).connect(lobbyAmb)
-  hum.start()
-}
-
+// --- Lobby: no constant background bed (no room tone, vent or hum), only the
+// occasional distant train pass behind the platform wall ---
 // A train passing behind the platform wall: a swelling rumble that pans across,
 // with soft wheel clacks over the joints.
 export function distantTrain() {
@@ -412,14 +395,12 @@ let ride = null
 export function enterRide() {
   inRide = true
   if (!ctx) return // starts with the first gesture
-  if (lobbyAmb) lobbyAmb.gain.setTargetAtTime(0, ctx.currentTime, 0.6)
   startRide()
 }
 
 export function exitRide() {
   inRide = false
   if (!ctx) return
-  if (lobbyAmb) lobbyAmb.gain.setTargetAtTime(1, ctx.currentTime, 1.2)
   if (!ride) return
   retire(ride, 0.4, 2500, 'ride')
   ride = null
@@ -1218,7 +1199,7 @@ export function heartLoss() {
   if (!scareOk()) return
   muffle(2.4, 600)
   duckRide(0.2, 2)
-  voice('heart-loss', 0.5, 3.2, 'scare', (t, out) => {
+  voice('heart-loss', 0.5, 3.5, 'scare', (t, out) => {
     tone(out, t, 62, { type: 'sine', peak: 1.3, attack: 0.003, decay: 0.7, glide: 0.5 })
     burst(out, t, { kind: 'brown', type: 'lowpass', freq: 300, q: 0.8, peak: 1.2, attack: 0.002, decay: 0.35 })
     tone(out, t + 0.05, 3600, { type: 'sine', peak: 0.045, attack: 0.08, decay: 3 })
@@ -1238,7 +1219,7 @@ export function heartbeat(k = 1) {
 // A breathy whisper that turns into a low laugh, right behind you.
 export function whisper(p) {
   if (!scareOk()) return
-  voice('whisper', 2, 2.6, 'scare', (t, out) => {
+  voice('whisper', 2, 3.4, 'scare', (t, out) => {
     const node = at(out, p, 0.6)
     verb(node, 0.3)
     const ns = ctx.createBufferSource()
@@ -1356,7 +1337,7 @@ export function gameOver() {
 // syllables, no laugh. Only audible close by.
 export function murmur(p) {
   if (!scareOk()) return
-  voice('murmur', 1.5, 2, 'scare', (t, out) => {
+  voice('murmur', 1.5, 3, 'scare', (t, out) => {
     const node = at(out, p, 0.35)
     const ns = ctx.createBufferSource()
     ns.buffer = noise.white

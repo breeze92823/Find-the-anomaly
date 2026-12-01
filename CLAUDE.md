@@ -51,7 +51,7 @@ The ground/sea/sky (`world.js`, `lighting.js`) are no longer used by `main.js`; 
 - `lobby/paint.js` canvas painters (floor tiles, walls, signs, leaderboard, cat pictures, markers). `lobby/fx.js` GPU particle emitters (dust, bay embers, chest glints, coin burst, landing puff). `lobby/index.js` runtime: lighting, interaction zones (auto-open their window, E / tap the prompt), party countdown in the bays, the train leaving/arriving, footsteps/jumps/landings.
 - `hud.js` + `hud.css`: Coins panel, Upgrades / Inventory / Index / Stats, Starter Pack, windows, toasts, party banner. Left column starts under Boxity's reserved areas; on short landscape screens it becomes a top-right row.
 - `store.js` / `net.js`: the save and where it lives (see Networking above). `ECONOMY` in config. Everything costs Coins only (never premium currency).
-- `audio.js`: synthesised sound (room tone, vent, train passes, footsteps, UI, coins, chest, door chime), master low-pass + compressor + limiter, rate-limited voices. M toggles mute.
+- `audio.js`: synthesised sound (no constant lobby background bed; distant train passes, footsteps, UI, coins, chest, door chime), master low-pass + compressor + limiter, rate-limited voices. M toggles mute.
 - Boarding a bay (countdown ends) calls `onBoard` -> `main.js` `boardTrain()`: the renderer/postfx switch to the run's own scene (`postfx.setScene`), `run.enter()`; `run.exit()` (time up) switches back and teleports to spawn.
 
 ## Run: the metro wagon (`src/run/`)

@@ -410,11 +410,12 @@ export const AUDIO = {
   volume: 0.8,
   storageKey: 'fta.audio',
   maxVoices: 10, // one-shots sounding at once; the quietest new ones are skipped beyond this
-  ambience: 0.22, // station room tone
+  maxCritical: 6, // scares may go past maxVoices by this many, never further
+  stackDuck: 0.18, // each one-shot already playing lowers a new one: gain 1/sqrt(1 + k*n)
+  ambience: 0.22, // lobby ambience bus (distant train passes)
   ride: 0.55, // the wagon: riders, the revolver, impacts
   train: 0.015, // train noise (x ride): rumble, roar, rail clacks, rattles, squeals; barely audible
   lobbyTrain: 0.03, // distant train passes behind the lobby platform wall
-  roomTone: 0.22, // the lobby's constant low rumble (was 0.9: it read as a loud idling train)
   music: 0.34, // the run's dark score (drone, pads, broken music box, tension strings)
   scare: 0.9, // screeches, stingers, the monster
   footstep: 0.32,
