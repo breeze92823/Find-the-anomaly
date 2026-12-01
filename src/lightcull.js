@@ -20,6 +20,11 @@ if (point > 0 && spot > point) {
 }
 export const lightCullApplied = point > 0 && spot > point
 
+// Tried and dropped (measured): skipping the shadow lookup on surfaces facing away from the
+// light (dotNL <= 0, where the light adds exactly 0) was pixel-identical but no faster in the
+// lobby and ~3 ms slower in the wagon (the branch hurts the shadow-tap scheduling). Shadows are
+// already cheap here: the shadow-map pass costs ~0.1 ms (66 casters, ~6k triangles).
+
 // Per frame, on the CPU: a point light whose whole range (its `distance` sphere) lies outside the
 // camera's view cannot light any pixel on screen, so it is set to intensity 0 for this frame only
 // (restored right after rendering). The shader guard above then skips it for every pixel at once,

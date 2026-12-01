@@ -915,3 +915,177 @@
     opacity: 0;
   }
 }
+
+/* --- Lobby button + confirm (leave the ride, stay in the game) ------------------- */
+/* Top right: Boxity's toolbar owns the top left. */
+.run-lobby {
+  position: absolute;
+  top: calc(var(--safe-t) + clamp(10px, 2.2vh, 24px));
+  right: calc(var(--safe-r) + clamp(10px, 2vw, 28px));
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 0.95em 0 0.75em;
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  border-radius: 10px;
+  background: rgba(10, 8, 6, 0.55);
+  color: #fff;
+  font: 500 clamp(14px, 2vmin, 17px) 'Fredoka', system-ui, sans-serif;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+.run-lobby svg {
+  width: 1.2em;
+  height: 1.2em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.run-lobby:active {
+  transform: scale(0.96);
+  background: rgba(40, 30, 20, 0.75);
+}
+.run-hud.ended .run-lobby,
+.run-hud.boarding .run-lobby {
+  display: none;
+}
+/* Narrow portrait phones: the icon alone keeps clear of the timer stack. */
+@media (max-width: 480px) {
+  .run-lobby span {
+    display: none;
+  }
+  .run-lobby {
+    padding: 0;
+    justify-content: center;
+  }
+}
+
+.run-leave {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  font-family: 'Fredoka', system-ui, sans-serif;
+  align-items: center;
+  justify-content: center;
+  padding: calc(var(--safe-t) + 12px) calc(var(--safe-r) + 12px) calc(var(--safe-b) + 12px) calc(var(--safe-l) + 12px);
+  background: rgba(0, 0, 0, 0.55);
+  pointer-events: auto;
+  touch-action: none;
+}
+.run-leave.on {
+  display: flex;
+  animation: run-leave-in 0.18s ease-out;
+}
+@keyframes run-leave-in {
+  from {
+    opacity: 0;
+  }
+}
+.run-leave-card {
+  box-sizing: border-box;
+  width: min(400px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: clamp(14px, 2.6vh, 22px) clamp(16px, 3vw, 26px);
+  border: 1px solid rgba(255, 216, 106, 0.45);
+  border-radius: 14px;
+  background: rgba(14, 11, 8, 0.94);
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.7);
+  font-family: 'Fredoka', system-ui, sans-serif;
+  text-align: center;
+}
+.run-leave-card h2 {
+  margin: 0 0 clamp(8px, 1.6vh, 14px);
+  font-size: clamp(20px, 3.2vmin, 26px);
+  font-weight: 600;
+  color: #fff;
+}
+.run-leave-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.run-leave-rows .row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.05);
+  font-size: clamp(14px, 2vmin, 16px);
+  color: rgba(239, 230, 207, 0.85);
+  text-align: left;
+}
+.run-leave-rows b {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  font-weight: 600;
+  color: #ffd86a;
+  white-space: nowrap;
+}
+.run-leave-rows b.dim {
+  color: rgba(239, 230, 207, 0.6);
+}
+.run-leave-rows .row.lost b {
+  color: #ff7a6a;
+}
+.run-leave-rows .row.total {
+  background: rgba(255, 216, 106, 0.12);
+  border: 1px solid rgba(255, 216, 106, 0.35);
+  color: #fff;
+}
+.run-leave-rows .row.total b {
+  font-size: 1.2em;
+}
+.run-leave-rows .coin {
+  display: inline-block;
+  width: 0.85em;
+  height: 0.85em;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #ffe27a, #e7a91b 55%, #b07a0c);
+}
+.run-leave-note {
+  margin: clamp(8px, 1.4vh, 12px) 0 0;
+  font-size: clamp(12px, 1.7vmin, 14px);
+  line-height: 1.35;
+  color: rgba(239, 230, 207, 0.65);
+}
+.run-leave-btns {
+  display: flex;
+  gap: 10px;
+  margin-top: clamp(12px, 2vh, 18px);
+}
+.run-leave-btns button {
+  flex: 1;
+  min-height: 48px;
+  border: 0;
+  border-radius: 10px;
+  font: 600 clamp(15px, 2.2vmin, 18px) 'Fredoka', system-ui, sans-serif;
+  cursor: pointer;
+  touch-action: none;
+}
+.run-leave-cancel {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+.run-leave-ok {
+  background: linear-gradient(#ffd86a, #e7a91b);
+  color: #2a1a02;
+}
+.run-leave-btns button:active {
+  transform: scale(0.97);
+}

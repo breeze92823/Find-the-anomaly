@@ -133,7 +133,69 @@ export function createRunHud(actions) {
   // The Polaroid's camera flash.
   const flashEl = el('div', 'run-flash')
   const lightBtn = touch.querySelector('.light')
-  root.append(layers, top, dot, reload, keys, touch, card, bank, spec, scanBox, cond, lastLife, stopEl, flashEl)
+
+  // Lobby: leave the ride without leaving the game. Top right (Boxity owns the top left); the
+  // confirm card says what this player takes home (Coins earned this ride are already banked)
+  // and what is lost (the streak pot, unless at a station stop where leaving cashes it out).
+  const lobbyBtn = el('button', 'run-lobby', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5M14 8l-4 4 4 4M10 12h10"/></svg><span>Lobby</span>')
+  lobbyBtn.type = 'button'
+  lobbyBtn.setAttribute('aria-label', 'Back to the lobby')
+  const leaveEl = el(
+    'div',
+    'run-leave',
+    `<div class="run-leave-card" role="dialog" aria-modal="true" aria-labelledby="run-leave-title">
+       <h2 id="run-leave-title">Back to the Lobby?</h2>
+       <div class="run-leave-rows"></div>
+       <p class="run-leave-note"></p>
+       <div class="run-leave-btns">
+         <button type="button" class="run-leave-cancel">Cancel</button>
+         <button type="button" class="run-leave-ok">Go to Lobby</button>
+       </div>
+     </div>`,
+  )
+  const tap = (node, fn) =>
+    node.addEventListener('pointerdown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      fn()
+    })
+  tap(lobbyBtn, () => actions.lobby?.())
+  tap(leaveEl.querySelector('.run-leave-cancel'), () => closeLeave())
+  tap(leaveEl.querySelector('.run-leave-ok'), () => {
+    closeLeave()
+    actions.leaveRun?.()
+  })
+  // A tap on the dark backdrop is Cancel too.
+  tap(leaveEl, () => closeLeave())
+  leaveEl.querySelector('.run-leave-card').addEventListener('pointerdown', (e) => e.stopPropagation())
+  function closeLeave() {
+    leaveEl.classList.remove('on')
+  }
+  const coin = (n) => `<i class="coin"></i>${n.toLocaleString()}`
+  // earned: Coins this ride (already in the wallet); pot: the streak pot; cash: at a station stop
+  // (leaving cashes the pot out); tutorial: pays nothing; team: teammates ride on.
+  function confirmLeave({ earned = 0, pot = 0, cash = false, tutorial = false, team = false }) {
+    const rows = []
+    if (tutorial) {
+      rows.push('<div class="row"><span>Practice ride</span><b class="dim">No Coins</b></div>')
+    } else {
+      rows.push(`<div class="row"><span>Coins earned this ride</span><b>${coin(earned)}</b></div>`)
+      if (pot > 0 && cash) rows.push(`<div class="row"><span>Streak pot (cashed out)</span><b>+${coin(pot)}</b></div>`)
+      else if (pot > 0) rows.push(`<div class="row lost"><span>Streak pot (lost)</span><b><s>${coin(pot)}</s></b></div>`)
+      const total = earned + (cash ? pot : 0)
+      rows.push(`<div class="row total"><span>You take home</span><b>${coin(total)}</b></div>`)
+    }
+    leaveEl.querySelector('.run-leave-rows').innerHTML = rows.join('')
+    const note = []
+    if (!tutorial && pot > 0 && !cash) note.push('Cash out at the next station stop to keep the pot.')
+    if (team) note.push('Your team rides on without you.')
+    note.push('The train does not stop while you decide.')
+    leaveEl.querySelector('.run-leave-note').textContent = note.join(' ')
+    leaveEl.classList.add('on')
+  }
+
+  root.append(layers, top, dot, reload, keys, touch, card, bank, spec, scanBox, cond, lastLife, stopEl, flashEl, lobbyBtn)
+  document.body.appendChild(leaveEl) // over the boarding / results screens (z-index 40+)
 
   // Narrow / touch: the Station Stop panel sits under the timer stack (timer, wagon, hearts, pot),
   // measured, so it never covers the pot or the hearts whatever is showing. Wide screens: CSS.
@@ -240,6 +302,13 @@ export function createRunHud(actions) {
 
   return {
     conductor,
+    confirmLeave,
+    closeLeave,
+    // The boarding screen is up: no Lobby button (the screen covers the car).
+    boarding(on) {
+      root.classList.toggle('boarding', on)
+      if (on) closeLeave()
+    },
     // tags: anomaly names learned this ride (shown above the title).
     lastLife(tags = []) {
       clearTimeout(lastLifeTimer)
@@ -283,10 +352,11 @@ export function createRunHud(actions) {
       if (!on) {
         for (const b of touch.querySelectorAll('.on')) b.classList.remove('on')
         card.classList.remove('on')
-        root.classList.remove('ended', 'spectating')
+        root.classList.remove('ended', 'spectating', 'boarding')
         lastLife.classList.remove('on')
         scanBox.classList.remove('on')
         conductor.show(false)
+        closeLeave()
       }
     },
     // Clears the intro line, hint and card at once (a scare cuts in).
@@ -368,6 +438,7 @@ export function createRunHud(actions) {
     ended(on) {
       root.classList.toggle('ended', on)
       if (on) {
+        closeLeave()
         for (const b of touch.querySelectorAll('.on')) b.classList.remove('on')
         card.classList.remove('on')
       }

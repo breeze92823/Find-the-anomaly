@@ -192,6 +192,8 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
     spectate: (dir) => cycleWatch(dir),
     cashOut: () => cashOut(),
     torch: () => toggleTorch(),
+    lobby: () => askLeave(),
+    leaveRun: () => leaveRun(),
   })
   const boarding = createBoarding()
   const results = createResults({
@@ -432,6 +434,7 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
     runHud.reloading(false)
     results.hide()
     boarding.show({ bay: opts.bay, difficulty: opts.difficulty })
+    runHud.boarding(true)
     boarding.update(boardingList())
   }
 
@@ -458,6 +461,7 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
   function begin() {
     state.boarding = -1
     boarding.hide()
+    runHud.boarding(false)
     const { startAt = 1, ...opts } = state.opts
     game.start(Math.max(0, startAt - 1), opts)
   }
@@ -523,7 +527,7 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
     runHud.ended(true)
     // Let the last scare land before the card comes up.
     setTimeout(() => {
-      if (!state.ended || !state.active) return
+      if (!state.ended || !state.active || state.leaving) return
       results.show(summary)
       rideCount()
       results.setCountdown(state.leaveIn)
@@ -564,6 +568,29 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
   function cashOut() {
     if (!state.active || state.ended || state.spectating || state.boarding >= 0) return false
     return game.cashOut()
+  }
+  // Lobby button (run HUD): the confirm card shows what this player takes home. Coins earned
+  // this ride are already banked; the streak pot is lost unless at a station stop (then leaving
+  // cashes it out). Back in the lobby, exit() -> party.landed() sends leaveRun: the server lowers
+  // the team's seats for a player who was still hunting (Team scaling).
+  function askLeave() {
+    if (!state.active || state.ended || state.leaving) return
+    if (document.pointerLockElement) document.exitPointerLock?.()
+    const S = game.state
+    const hunting = !state.spectating && state.boarding < 0
+    runHud.confirmLeave({
+      earned: S.earned | 0,
+      pot: hunting ? S.pot | 0 : 0,
+      cash: hunting && S.stop,
+      tutorial: game.tutorial,
+      team: (team?.members?.()?.length ?? 0) > 1,
+    })
+  }
+  function leaveRun() {
+    if (!state.active || state.leaving) return
+    // At a station stop the pot comes along (game.js ends the run as 'cashed').
+    if (!state.ended && !state.spectating && game.state.stop) game.cashOut()
+    leave()
   }
   function leave() {
     if (state.leaving) return
