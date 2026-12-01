@@ -11,6 +11,7 @@
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import {
+  BufferAttribute,
   Color,
   FrontSide,
   MeshStandardMaterial,
@@ -135,11 +136,31 @@ async function applyPart(root, slot, id) {
   if (!skinnedSource && !plainSource) return
 
   if (!skinnedSource) {
-    target.geometry = plainSource.geometry
+    // A SkinnedMesh needs skinIndex/skinWeight on its geometry or three.js throws
+    // (computeBoundingSphere -> applyBoneTransform). Bind every vertex to the bone
+    // the replaced default geometry used most.
+    const geometry = plainSource.geometry.clone()
+    const count = geometry.getAttribute('position')?.count || 0
+    if (!count) return
+    if (!geometry.getAttribute('skinIndex') || !geometry.getAttribute('skinWeight')) {
+      const old = target.geometry.getAttribute('skinIndex')
+      const tally = new Map()
+      if (old) for (let i = 0; i < old.count; i += 1) tally.set(old.getX(i), (tally.get(old.getX(i)) || 0) + 1)
+      let bone = 0
+      let best = -1
+      for (const [b, n] of tally) if (n > best) { best = n; bone = b }
+      const idx = new Uint16Array(count * 4)
+      const wts = new Float32Array(count * 4)
+      for (let i = 0; i < count; i += 1) { idx[i * 4] = bone; wts[i * 4] = 1 }
+      geometry.setAttribute('skinIndex', new BufferAttribute(idx, 4))
+      geometry.setAttribute('skinWeight', new BufferAttribute(wts, 4))
+    }
+    target.geometry = geometry
     return
   }
 
   const geometry = skinnedSource.geometry.clone()
+  if (!geometry.getAttribute('skinIndex') || !geometry.getAttribute('skinWeight')) return
   if (skinnedSource.skeleton) {
     const baseIndexByName = new Map()
     target.skeleton.bones.forEach((bone, i) => baseIndexByName.set(bone.name, i))
