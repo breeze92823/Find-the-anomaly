@@ -39,7 +39,7 @@
 // monster (monster.js), the HUD and audio, and writes TARGETS for the lights and
 // the camera (game.light, game.cam) that run/index.js renders each frame.
 import { Vector3 } from 'three'
-import { DIFFICULTY, ENDLESS, PARTY, TRAIN, TUTORIAL, WAGON } from '../config.js'
+import { DIFFICULTY, ENDLESS, GEAR, PARTY, TRAIN, TUTORIAL, WAGON } from '../config.js'
 import * as audio from '../audio.js'
 import * as store from '../store.js'
 import { BY_ID, pickAnomalies } from './anomalies.js'
@@ -65,7 +65,7 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
   const door = wagon.frontDoor
   const TRAIN_LEN = TRAIN.wagons.length
   let total = TRAIN_LEN // wagons in this run (tutorial: fewer; endless: Infinity)
-  const R = { difficulty: 'normal', endless: false, seed: 0, passengers: 1, friends: 0, team: false, tutorial: false, bay: 0 }
+  const R = { difficulty: 'normal', endless: false, seed: 0, passengers: 1, size: 1, friends: 0, team: false, tutorial: false, bay: 0 }
   const diff = () => DIFFICULTY[R.difficulty] ?? DIFFICULTY.normal
   // Endless: past the engine car the train loops its last cars, each lap with less time.
   const loopLen = Math.min(ENDLESS.loopWagons, TRAIN_LEN)
@@ -146,7 +146,7 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
   const tmp = new Vector3()
   const doorPos = new Vector3(O.x, O.y + 1.2, O.z - L / 2)
   // Shared with the riders and monsters each frame (dark: 0..1 lights out; aiming: RMB / AIM held).
-  const ctx = { t: 0, camPos, camFwd, parent: wagon.root, dark: 0, aiming: false }
+  const ctx = { t: 0, camPos, camFwd, parent: wagon.root, dark: 0, aiming: false, torch: false } // torch: the flashlight's beam is on (run/index.js)
   const alive = () => passengers.monsters.filter((m) => m.alive)
   function nearest() {
     let best = null
@@ -168,6 +168,13 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
     let kTime = d.time * (d.timeRamp ?? 1) ** i * Math.max(ENDLESS.minTime, ENDLESS.timePerLap ** lap(S.wagon))
     let kTell = d.tellHold * (d.tellRamp ?? 1) ** i
     let decoys = base.decoys + (d.decoys ?? 0)
+    let monsters = base.monsters
+    // Big parties deep in the train: more of them (TRAIN.teamScale; same for every teammate).
+    const T = TRAIN.teamScale
+    if (R.size >= T.size && i + 1 >= T.from) {
+      monsters += T.monsters
+      decoys += T.decoys
+    }
     if (assisted(i)) {
       kTime *= TRAIN.assist.time
       kTell *= TRAIN.assist.tellHold
@@ -178,6 +185,7 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
       time: Math.max(F.time, Math.round(base.time * kTime)),
       tellHold: Math.max(F.tellHold, base.tellHold * kTell),
       decoys: Math.max(0, decoys),
+      monsters,
       riders: Math.round(base.riders * R.passengers),
     }
     lvlFor = S.wagon
@@ -269,6 +277,7 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
     R.seed = opts.seed | 0
     const size = Math.max(1, opts.size | 0 || 1)
     R.passengers = PARTY.passengers[Math.min(size, PARTY.passengers.length) - 1] ?? 1
+    R.size = size
     R.friends = Math.max(0, opts.friends | 0)
     R.team = size > 1
     R.tutorial = R.difficulty === 'tutorial'
@@ -295,6 +304,7 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
     S.coins = { kills: 0, discover: 0, wagons: 0, bonus: 0, pot: 0 }
     S.pot = 0
     S.stop = false
+    S.cloverUsed = false // Lucky Clover: one forgiven wrong shot per ride
     hud.pot?.(0)
     hud.stop?.(null)
     S.clock = 0
@@ -435,6 +445,17 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
   function wrongShot() {
     S.wrongs++
     S.wrongTotal++
+    // Lucky Clover (gear): the first wrong shot of the ride is forgiven, but the pot goes with it.
+    if (!R.tutorial && !S.cloverUsed && store.owns('clover')) {
+      S.cloverUsed = true
+      const lost = S.pot
+      S.pot = 0
+      hud.pot?.(0)
+      light.flicker = 1.2
+      audio.boneCrack?.(doorPos, 0.3)
+      hud.hint(lost > 0 ? `That was a person. Your Lucky Clover wilts: the ${lost} Coin pot is gone, but you ride on.` : 'That was a person. Your Lucky Clover wilts, but you ride on.', 4.5)
+      return
+    }
     // Outside the tutorial one wrong shot and you are out: it comes for you, then you watch.
     if (!R.tutorial) {
       hud.hint('That was a person.', 2.5)
@@ -529,8 +550,25 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
     setPhase('reveal')
   }
 
-  // Coin Bonus upgrade x the difficulty x Friends Only (+5% per friend in the party).
-  const coinBonus = () => (1 + store.upgradeLevel('coins') * TRAIN.coinBonusPerLevel) * diff().coins * (1 + R.friends * PARTY.friendCoinBonus)
+  // Coin Bonus upgrade x the difficulty x Friends Only (+5% per friend in the party) x the
+  // rebirth bonus (+25% per Line, PROGRESSION.rebirth).
+  const coinBonus = () => (1 + store.upgradeLevel('coins') * TRAIN.coinBonusPerLevel) * diff().coins * (1 + R.friends * PARTY.friendCoinBonus) * store.rebirthBonus()
+
+  // --- Flashlight (GEAR.flashlight; run/index.js sets ctx.torch while the beam is on) ------
+  // A monster held in the beam shows itself once per wagon: a tell, and its dark-only anomalies
+  // for a moment (monster.js reads `lit`).
+  function torchStep(dt, hold) {
+    const G = GEAR.flashlight
+    for (const m of alive()) {
+      m.lit = Math.max(0, m.lit - dt)
+      const inBeam = ctx.torch && m.dist < G.range && m.dot > G.cone
+      m.beamT = inBeam ? m.beamT + dt : 0
+      if (m.beamed || m.beamT < G.dwell) continue
+      m.beamed = true
+      m.lit = G.hold
+      m.tell(hold)
+    }
+  }
 
   // --- Streak pot (TRAIN.pot) ------------------------------------------------------------
   // n: 1-based wagon just cleared.
@@ -733,6 +771,7 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
         S.time -= dt
         hud.time(S.time)
         const hold = w.tellHold + store.upgradeLevel('vision') * TRAIN.sharpEyesPerLevel
+        torchStep(dt, hold)
         // Episodes: one at a time, to whoever has shown itself least.
         S.nextTell -= dt
         if (S.nextTell <= 0) {
@@ -1029,14 +1068,22 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
     // is lost (a solo Revive puts this player back on with it).
     if (won && !spectator && !R.tutorial) payPot()
     const potLost = cashed ? 0 : S.pot
-    // The tutorial is practice: it is not a Win (a Win opens Hard, Nightmare and Endless). A
-    // player who was out when the team won does not get the Win either.
+    // The tutorial is practice: it is not a Win. A player who was out when the team won does not
+    // get the Win either. An engine clear moves the unlock chain on (PROGRESSION): the first one
+    // on a difficulty in this Line opens the next goal (results screen: `unlocked`).
+    let unlocked = null
     if (won && !spectator) {
       if (R.tutorial) {
         store.stat('tutorials') // a counter only: the tutorial pays nothing
         store.setTutorial('done') // the new-player guide stops offering it (saved on the server)
+      } else {
+        store.stat('wins')
+        unlocked = store.recordClear(R.difficulty)
+        if (unlocked) {
+          S.earned += unlocked.coins
+          S.coins.bonus += unlocked.coins
+        }
       }
-      else store.stat('wins')
     }
     // The safety net's count: lost early on Normal (TRAIN.assist).
     if (result === 'lost' && !spectator && R.difficulty === 'normal' && S.wagon < TRAIN.assist.wagons) store.stat('earlyFails')
@@ -1049,6 +1096,7 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
       team: R.team,
       spectator,
       teamCashed, // spectating when the last teammate cashed out (results: the team's ending)
+      unlocked, // PROGRESSION step this clear completed for the first time (or null)
       cause: S.cause,
       difficulty: R.difficulty,
       bay: R.bay,

@@ -88,6 +88,7 @@ export const ANOMALIES = [
     name: 'Embers',
     tier: 1,
     trigger: 'blackout',
+    beam: true, // also shows in the flashlight's beam (GEAR.flashlight)
     weight: 3,
     desc: 'When the lights die, two red eyes open in its blank face.',
     update(a, m, dt, ctx, out) {
@@ -99,6 +100,7 @@ export const ANOMALIES = [
     name: 'Too Many Hands',
     tier: 1,
     trigger: 'blackout',
+    beam: true, // also shows in the flashlight's beam (GEAR.flashlight)
     weight: 2,
     desc: 'In the dark, more arms unfold from under its coat. They are gone when the lights return.',
     update(a, m, dt, ctx, out) {
@@ -110,6 +112,7 @@ export const ANOMALIES = [
     name: 'The Face in the Dark',
     tier: 1,
     trigger: 'blackout',
+    beam: true, // also shows in the flashlight's beam (GEAR.flashlight)
     weight: 2,
     desc: 'Lit only by the red lamp, its face is not a face.',
     update(a, m, dt, ctx, out) {

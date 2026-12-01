@@ -653,3 +653,26 @@
 .hud-start:active {
   background: rgba(255, 196, 64, 0.35);
 }
+
+/* --- Stats window: the unlock chain (PROGRESSION) and Rebirth --------------------------- */
+.hud-sub {
+  margin: 18px 0 8px;
+  font-size: 17px;
+  color: var(--gold-hi);
+}
+.hud-stats.hud-line {
+  grid-template-columns: 1fr;
+  margin-bottom: 10px;
+}
+.hud-stats.hud-line div {
+  gap: 12px;
+  align-items: center;
+}
+.hud-stats.hud-line b {
+  text-align: right;
+  font-size: 14px;
+}
+.hud-btn.red {
+  background: linear-gradient(#ff7a6a, #c9302a);
+  color: #2a0505;
+}

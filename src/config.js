@@ -329,8 +329,9 @@ export const PARTY = {
   nameTagY: 2.55, // m above the feet
   maxAvatars: 20, // remote players drawn with their real cosmetics (the rest get the default look)
 }
-// Difficulties (Create Party window, game.js). Hard and Nightmare, and the Endless setting, open
-// after the first win on Normal or harder (stats.wins). Coins are multiplied by `coins`.
+// Difficulties (Create Party window, game.js). Coins are multiplied by `coins`. `needs`: the
+// PROGRESSION stat that must be >= 1 to pick it (Hard: an engine clear on Normal; Nightmare: one
+// on Hard). A rebirth resets those, so each new Line climbs the chain again.
 export const DIFFICULTY = {
   // lives: only the tutorial has them (a wrong shot or the clock costs one and the wagon starts
   // again, reshuffled). Everywhere else one wrong shot puts that player out (they spectate the
@@ -341,14 +342,31 @@ export const DIFFICULTY = {
   // time / tellHold scale the whole table (Hard starts about where Normal's W2-3 is, Nightmare
   // about W4-5); timeRamp / tellRamp multiply again per wagon (^ wagon index), so the harder
   // modes also get harder faster; decoys are added to every wagon. TRAIN.floor bounds it all.
-  tutorial: { name: 'Tutorial', pips: 1, color: '#4cd964', wagons: 4, time: 1.35, tellHold: 1.4, lives: 2, coins: 0, locked: false, solo: true },
-  normal: { name: 'Normal', pips: 2, color: '#ffc53d', time: 1, tellHold: 1, lives: 0, coins: 1, locked: false },
-  hard: { name: 'Hard', pips: 3, color: '#ff8a1a', time: 0.85, tellHold: 0.82, timeRamp: 0.98, tellRamp: 0.97, decoys: 1, lives: 0, coins: 1.5, locked: true },
-  nightmare: { name: 'Nightmare', pips: 3, color: '#ff3b30', time: 0.72, tellHold: 0.67, timeRamp: 0.96, tellRamp: 0.95, decoys: 2, lives: 0, coins: 2.2, locked: true },
+  tutorial: { name: 'Tutorial', pips: 1, color: '#4cd964', wagons: 4, time: 1.35, tellHold: 1.4, lives: 2, coins: 0, solo: true },
+  normal: { name: 'Normal', pips: 2, color: '#ffc53d', time: 1, tellHold: 1, lives: 0, coins: 1 },
+  hard: { name: 'Hard', pips: 3, color: '#ff8a1a', time: 0.85, tellHold: 0.82, timeRamp: 0.98, tellRamp: 0.97, decoys: 1, lives: 0, coins: 1.5, needs: 'clearNormal' },
+  nightmare: { name: 'Nightmare', pips: 3, color: '#ff3b30', time: 0.72, tellHold: 0.67, timeRamp: 0.96, tellRamp: 0.95, decoys: 2, lives: 0, coins: 2.2, needs: 'clearHard' },
 }
 // Endless: after the engine car the train loops its last ENDLESS.loopWagons cars, each lap with
-// less time; the run only ends when you die.
-export const ENDLESS = { loopWagons: 3, timePerLap: 0.92, minTime: 0.45 }
+// less time; the run only ends when you die. Opens with an engine clear on Normal (`needs`).
+export const ENDLESS = { loopWagons: 3, timePerLap: 0.92, minTime: 0.45, needs: 'clearNormal' }
+
+// The unlock chain (game.js end -> store.recordClear, results screen, Create Party window): each
+// first engine clear on a difficulty (not Endless, not the tutorial; alive at the win) opens the
+// next goal, grants a reward item (shown in the Inventory, never sold) and pays `coins` once per
+// Line. stats[stat] counts the clears in this Line (a rebirth sets them back to 0).
+export const PROGRESSION = {
+  steps: {
+    normal: { stat: 'clearNormal', opens: 'Hard mode and Endless', coins: 1000, reward: { id: 'driver-badge', name: 'Driver Badge', icon: '🚂', desc: 'Reached the engine on Normal.' } },
+    hard: { stat: 'clearHard', opens: 'Nightmare mode', coins: 3000, reward: { id: 'night-driver', name: 'Night Driver', icon: '🌒', desc: 'Reached the engine on Hard.' } },
+    nightmare: { stat: 'clearNightmare', opens: 'Rebirth: ride the Next Line', coins: 8000, reward: { id: 'last-conductor', name: 'The Last Conductor', icon: '🕯️', desc: 'Reached the engine on Nightmare.' } },
+  },
+  // Rebirth ("the Next Line", Stats window): open after a Nightmare clear in this Line. Resets
+  // Coins, upgrades, the gear items, this Line's clears (Hard and Nightmare lock again) and the
+  // checkpoint; keeps cosmetics, reward items, the Index, first-clear bonuses and lifetime stats.
+  // Every rebirth adds `bonus` to all ride Coins for good (stats.rebirths).
+  rebirth: { needs: 'clearNightmare', bonus: 0.25, resetItems: ['flashlight', 'camera', 'clover'], resetStats: ['clearNormal', 'clearHard', 'clearNightmare', 'reached'] },
+}
 
 // --- Economy (store.js, hud.js). Everything is bought with Coins: never premium currency.
 export const ECONOMY = {
@@ -356,18 +374,20 @@ export const ECONOMY = {
   freeChest: { coins: 120, cooldown: 4 * 3600 }, // s between free chest claims
   starterPack: { price: 900, coins: 0, items: ['lantern', 'gold-ticket'], title: 'Starter Pack' },
   conductorBundle: { price: 2500, items: ['conductor-hat', 'conductor-coat', 'whistle'], title: 'Conductor Bundle' },
+  // Gear (flashlight, camera, clover) works on the ride just by being owned (GEAR below for
+  // tuning). Together with Sharp Eyes 6 the "engine-ready" kit is ~30k Coins: ~10 h of play.
   shop: [
-    { id: 'flashlight', name: 'Flashlight', price: 150, icon: '🔦', desc: 'Light up dark carriages.' },
     { id: 'lantern', name: 'Lantern', price: 400, icon: '🏮', desc: 'A warm glow that follows you.' },
-    { id: 'camera', name: 'Polaroid', price: 650, icon: '📷', desc: 'Snap anomalies as proof.' },
     { id: 'gold-ticket', name: 'Gold Ticket', price: 1200, icon: '🎫', desc: 'Show it off at the gates.' },
-    { id: 'clover', name: 'Lucky Clover', price: 1800, icon: '🍀', desc: 'Adds the LUCKY title.' },
+    { id: 'flashlight', name: 'Flashlight', price: 2500, icon: '🔦', desc: 'Gear. L on the ride: things that only show in the dark show in its beam.' },
     { id: 'night-shift', name: 'Night Shift Title', price: 3000, icon: '🌙', desc: 'Adds the NIGHT SHIFT title.' },
+    { id: 'camera', name: 'Polaroid', price: 6000, icon: '📷', desc: 'Gear. Your first scanner reading in every wagon is a free photo.' },
+    { id: 'clover', name: 'Lucky Clover', price: 8000, icon: '🍀', desc: 'Gear. Forgives one wrong shot per ride, but the streak pot is lost.' },
   ],
   upgrades: [
     { id: 'speed', name: 'Walk Speed', icon: '👟', base: 100, step: 1.8, max: 5, desc: '+5% walk speed per level' },
     { id: 'coins', name: 'Coin Bonus', icon: '🪙', base: 150, step: 2, max: 5, desc: '+10% coins per level' },
-    { id: 'vision', name: 'Sharp Eyes', icon: '👁', base: 250, step: 2.2, max: 3, desc: 'Anomalies shimmer longer' },
+    { id: 'vision', name: 'Sharp Eyes', icon: '👁', base: 250, step: 1.95, max: 6, desc: 'Anomalies show 0.15 s longer per level' },
   ],
   quests: [
     { id: 'walk', name: 'Walk 300 m around the station', goal: 300, reward: 60 },
@@ -438,6 +458,17 @@ export const WAGON = {
   scanTime: 1.1, // s holding LMB/RMB on one passenger before the scanner reads them
   scanShow: 6, // s the read passenger stays tinted (red: not human, grey: human)
   intro: ['One passenger is not human.', 'Shoot it to open the door ahead. Every shot needs a reload.'],
+}
+
+// --- Gear (ECONOMY.shop items that work on a ride just by being owned) -------------------
+export const GEAR = {
+  // Flashlight (item 'flashlight'): L / the LIGHT button toggles a beam from the camera, for
+  // `battery` s per wagon. A monster held in the beam (within `cone` = cos of the half angle, and
+  // `range` m) for `dwell` s shows itself once per wagon: a tell, and any dark-only anomaly
+  // (eyes, hands, face) for `hold` s as if the lights were out.
+  flashlight: { battery: 6, cone: 0.982, range: 16, dwell: 0.35, hold: 1.6, color: '#fff2d6', intensity: 26, angle: 0.32, distance: 18 },
+  // Polaroid (item 'camera'): the first scanner reading in every wagon is free.
+  // Lucky Clover (item 'clover'): the first wrong shot of a ride is forgiven (the streak pot is lost).
 }
 
 // --- The tutorial ride (run/game.js + run/hud.js conductor box) ------------------------
@@ -529,23 +560,28 @@ export const TRAIN = {
   //   tellEvery  s between a monster's episodes [min, max]; tellHold: how long one holds (s)
   //   blackout   the lights die: first (s in), gap [min, max] (s), len (s)
   //   reward     Coins banked when the door opens
-  // The curve (Normal) is exponential: the target fail chance per wagon is 2% x 1.45^(w-1)
-  // (W1 ~2%, W5 ~9%, W8 ~27%, engine ~57%; ~11% of runs clear the engine). To get there:
-  // tellHold = 3.0 x 0.82^(w-1), tellEvery x1.12 per wagon, time = 120 x 0.94^(w-1), decoys
-  // doubling toward the end, riders +1 per wagon, rewards x1.4 per wagon (faster than the
-  // difficulty, so going deeper is always worth it). Re-tune from playtest fail rates.
+  // The curve (Normal) is exponential and walls off the end: the target fail chance per wagon
+  // for a new, un-upgraded player is 2% x 1.6^(w-1) (W1 2%, W5 13%, W7 34%, W8 54%, W9 85%,
+  // engine ~99%). W1-5 stay friendly (tellHold 3.0 x 0.82^(w-1), time 120 x 0.94^(w-1)); from W6
+  // the tells get very short, blackouts longer and more often, decoys pile up. The engine is meant
+  // for skill + gear (Sharp Eyes 6, Flashlight, Polaroid, Lucky Clover: GEAR): the median player
+  // first clears it after ~10 h. Rewards x1.4 per wagon. Re-tune from playtest fail rates.
   wagons: [
     { riders: 5, monsters: 1, tiers: [1], anomalies: 3, decoys: 0, time: 120, tellEvery: [4, 6], tellHold: 3.0, blackout: { first: 14, gap: [26, 32], len: 2.8 }, reward: 10 },
     { riders: 6, monsters: 1, tiers: [1], anomalies: 2, decoys: 0, time: 113, tellEvery: [4.5, 6.5], tellHold: 2.46, blackout: { first: 14, gap: [24, 30], len: 2.6 }, reward: 14 },
     { riders: 7, monsters: 1, tiers: [1], anomalies: 2, decoys: 0, time: 106, tellEvery: [5, 7.5], tellHold: 2.02, blackout: { first: 12, gap: [22, 28], len: 2.4 }, reward: 20 },
     { riders: 8, monsters: 1, tiers: [1, 2], anomalies: 2, decoys: 1, time: 100, tellEvery: [5.5, 8.5], tellHold: 1.65, blackout: { first: 12, gap: [20, 30], len: 2.2 }, reward: 27 },
     { riders: 9, monsters: 1, tiers: [1, 2], anomalies: 1, decoys: 1, time: 94, tellEvery: [6.5, 9.5], tellHold: 1.36, blackout: { first: 11, gap: [20, 30], len: 2.1 }, reward: 38 },
-    { riders: 10, monsters: 1, tiers: [2], anomalies: 1, decoys: 2, time: 88, tellEvery: [7, 10.5], tellHold: 1.11, blackout: { first: 11, gap: [18, 28], len: 1.8 }, reward: 54 },
-    { riders: 11, monsters: 1, tiers: [2, 3], anomalies: 1, decoys: 3, time: 83, tellEvery: [8, 12], tellHold: 0.91, blackout: { first: 10, gap: [18, 26], len: 1.6 }, reward: 75 },
-    { riders: 11, monsters: 2, tiers: [3], anomalies: 1, decoys: 4, time: 78, tellEvery: [9, 13.5], tellHold: 0.75, blackout: { first: 10, gap: [16, 26], len: 1.5 }, reward: 105 },
-    { riders: 12, monsters: 2, tiers: [3, 4], anomalies: 1, decoys: 6, time: 73, tellEvery: [10, 15], tellHold: 0.61, blackout: { first: 9, gap: [16, 24], len: 1.3 }, reward: 148 },
-    { boss: true, riders: 12, monsters: 3, tiers: [1, 2, 3], anomalies: 1, decoys: 7, time: 90, tellEvery: [11, 16.5], tellHold: 0.5, blackout: { first: 9, gap: [16, 24], len: 1.4 }, reward: 300 },
+    { riders: 10, monsters: 1, tiers: [2], anomalies: 1, decoys: 3, time: 85, tellEvery: [7.5, 11], tellHold: 0.95, blackout: { first: 11, gap: [16, 24], len: 2.0 }, reward: 54 },
+    { riders: 11, monsters: 1, tiers: [2, 3], anomalies: 1, decoys: 4, time: 78, tellEvery: [8.5, 12.5], tellHold: 0.72, blackout: { first: 10, gap: [14, 22], len: 2.2 }, reward: 75 },
+    { riders: 11, monsters: 2, tiers: [3], anomalies: 1, decoys: 5, time: 70, tellEvery: [9.5, 14], tellHold: 0.55, blackout: { first: 10, gap: [13, 20], len: 2.3 }, reward: 105 },
+    { riders: 12, monsters: 2, tiers: [3, 4], anomalies: 1, decoys: 7, time: 62, tellEvery: [11, 16], tellHold: 0.42, blackout: { first: 9, gap: [12, 18], len: 2.4 }, reward: 148 },
+    { boss: true, riders: 12, monsters: 3, tiers: [2, 3], anomalies: 1, decoys: 8, time: 80, tellEvery: [12, 17], tellHold: 0.36, blackout: { first: 9, gap: [12, 18], len: 2.4 }, reward: 300 },
   ],
+  // Parties of `size`+ from wagon `from` on: more monsters and decoys (four pairs of eyes must not
+  // make the wall easy: a team should clear ~1.5-2x as often as a solo player, not 4x). Applied the
+  // same on every teammate (it only depends on the party size the run departed with).
+  teamScale: { size: 3, from: 7, monsters: 1, decoys: 2 },
   // Streak pot (push your luck): every cleared wagon adds base x growth^(w-1) Coins (x the Coin
   // Bonus, difficulty and friends multipliers; growth stops at capWagon for Endless) to a pot on
   // top of the banked reward. The pot is paid only by cashing out at a station stop (after
@@ -607,7 +643,7 @@ export const TRAIN = {
   blackoutGrace: 6,
   lastChance: 18, // s left on the clock: every hidden monster shows itself once more
   coinBonusPerLevel: 0.1, // Coin Bonus upgrade: +10% banked per level
-  sharpEyesPerLevel: 0.25, // s added to every tell per Sharp Eyes level
+  sharpEyesPerLevel: 0.15, // s added to every tell per Sharp Eyes level (max 6: +0.9 s)
   emergency: '#ff2a14', // red emergency lamp over the front door
   spill: '#ffd29a', // warm light from the next car through the open door
   winTitle: 'You reached the engine.',

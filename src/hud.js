@@ -5,7 +5,7 @@
 // plus one modal window shell that every menu renders into. The left column
 // starts under Boxity's reserved toolbar + chat rectangles (bloxity.onReservedAreas).
 import './hud.css'
-import { ECONOMY, TRAIN } from './config.js'
+import { DIFFICULTY, ECONOMY, PROGRESSION, TRAIN } from './config.js'
 import { ANOMALIES } from './run/anomalies.js'
 import * as bloxity from './bloxity.js'
 import * as audio from './audio.js'
@@ -40,6 +40,7 @@ const el = (tag, cls, html) => {
 }
 const itemById = (id) =>
   ECONOMY.shop.find((i) => i.id === id) ||
+  Object.values(PROGRESSION.steps).find((st) => st.reward.id === id)?.reward ||
   { 'conductor-hat': { name: 'Conductor Hat', icon: '🎩' }, 'conductor-coat': { name: 'Conductor Coat', icon: '🧥' }, whistle: { name: 'Whistle', icon: '📯' } }[id] || { name: id, icon: '❔' }
 
 export function createHud({ onOpenChange } = {}) {
@@ -287,6 +288,7 @@ export function createHud({ onOpenChange } = {}) {
           ['Items owned', fmt(store.save.items.length)],
         ]
         b.appendChild(el('div', 'hud-stats', rows.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('')))
+        lineBody(b)
       },
     },
     starter: {
@@ -368,6 +370,50 @@ export function createHud({ onOpenChange } = {}) {
     )
     wrap.append(items, side)
     b.appendChild(wrap)
+  }
+
+  // The unlock chain (PROGRESSION) and the Rebirth button, under the Stats. Rebirth needs a
+  // second tap within 4 s (it resets Coins, upgrades and gear).
+  let rebirthArm = 0
+  function lineBody(b) {
+    const s = store.save.stats
+    const line = store.rebirths() + 1
+    const bonus = Math.round((store.rebirthBonus() - 1) * 100)
+    b.appendChild(el('h3', 'hud-sub', `Line ${line}${bonus ? ` · +${bonus}% Coins forever` : ''}`))
+    const steps = Object.entries(PROGRESSION.steps).map(([id, st]) => {
+      const done = (s[st.stat] || 0) > 0
+      const open = store.canPick(id)
+      const state = done ? '✅' : open ? '🔓' : '🔒'
+      return `<div><span>${state} Engine on ${DIFFICULTY[id].name}</span><b>${done ? 'Cleared' : `Opens ${st.opens}`}</b></div>`
+    })
+    b.appendChild(el('div', 'hud-stats hud-line', steps.join('')))
+    const R = PROGRESSION.rebirth
+    const can = store.canRebirth()
+    const armed = can && performance.now() < rebirthArm
+    b.appendChild(
+      el(
+        'p',
+        'hud-note',
+        can
+          ? `Ride the Next Line: your Coins, upgrades, Flashlight, Polaroid and Lucky Clover reset, and Hard and Nightmare lock again. You keep cosmetics, rewards, the Index and your stats, and earn +${Math.round(R.bonus * 100)}% more Coins forever.`
+          : `Reach the engine on Nightmare to unlock Rebirth: start a new Line with +${Math.round(R.bonus * 100)}% Coins forever.`,
+      ),
+    )
+    b.appendChild(
+      button(armed ? 'Tap again to confirm' : can ? `Rebirth: Line ${line + 1}` : 'Rebirth locked', armed ? 'red' : can ? '' : 'grey', () => {
+        if (!store.canRebirth()) return
+        if (performance.now() >= rebirthArm) {
+          rebirthArm = performance.now() + 4000
+          render('stats')
+          setTimeout(() => current === 'stats' && render('stats'), 4100)
+          return
+        }
+        rebirthArm = 0
+        store.rebirth()
+        audio.purchase()
+        toast(`Welcome to Line ${store.rebirths() + 1}! +${Math.round((store.rebirthBonus() - 1) * 100)}% Coins forever.`)
+      }, !can),
+    )
   }
 
   let chestTimer = 0

@@ -1,6 +1,7 @@
 // The Create Party window (after the reference): party size (1-4, "1.5x Passengers" on 3+),
-// difficulty (Tutorial / Normal / Hard / Nightmare; the last two locked until a Normal win),
-// Friends Only (+5% Coins per friend), Endless (locked the same way), an optional checkpoint
+// difficulty (Tutorial / Normal / Hard / Nightmare; Hard opens with an engine clear on Normal,
+// Nightmare with one on Hard: PROGRESSION), Friends Only (+5% Coins per friend), Endless (opens
+// with a Normal clear), an optional checkpoint
 // start, Invite Friends, Cancel, Create Party, and the Auto-Cancel countdown. The Tutorial is a
 // solo practice ride (DIFFICULTY.tutorial.solo): picking it sets the size to 1 and locks the rest. Also the Leave
 // button shown while the player waits in a bay, and the Invite Friends list.
@@ -23,7 +24,8 @@ const ICON = {
   lock: '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
   invite: '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6.5 7-6.5s7 2.5 7 6.5M19 8v6M16 11h6"/></svg>',
 }
-const LOCK_TEXT = 'Win 1 Normal'
+// What each locked choice needs (DIFFICULTY[id].needs / ENDLESS.needs -> the short label).
+const NEEDS_TEXT = { clearNormal: 'Clear Normal', clearHard: 'Clear Hard' }
 
 export function createPartyUi({ root = document.body } = {}) {
   const wrap = el('div', 'pt')
@@ -62,7 +64,7 @@ export function createPartyUi({ root = document.body } = {}) {
 
   const soloOnly = () => !!DIFFICULTY[pick.difficulty]?.solo
   function render() {
-    const unlocked = opts.unlocked
+    const endlessOpen = opts.endlessOpen
     const soloLock = soloOnly()
     if (soloLock) {
       pick.size = 1
@@ -79,18 +81,18 @@ export function createPartyUi({ root = document.body } = {}) {
       .join('')
     const diffs = Object.entries(DIFFICULTY)
       .map(([id, d]) => {
-        const locked = d.locked && !unlocked
+        const locked = !opts.canPick(id)
         const pips = [1, 2, 3].map((k) => `<i style="${k <= d.pips ? `background:${d.color}` : ''}"></i>`).join('')
-        const foot = locked ? `<span class="pt-lockline"><i class="pt-pip-off"></i>${LOCK_TEXT}</span>` : `<span class="pt-pips">${pips}</span>`
+        const foot = locked ? `<span class="pt-lockline"><i class="pt-pip-off"></i>${NEEDS_TEXT[d.needs] ?? 'Locked'}</span>` : `<span class="pt-pips">${pips}</span>`
         return `<button type="button" class="pt-card pt-diff ${pick.difficulty === id ? 'sel' : ''} ${locked ? 'locked' : ''}" data-diff="${id}" ${locked ? 'aria-disabled="true"' : ''}><b>${d.name}</b>${locked ? `<span class="pt-lock">${ICON.lock}</span>` : ''}${foot}</button>`
       })
       .join('')
     const solo = pick.size === 1
     const friendsOn = pick.friendsOnly && !solo
-    const endlessOk = unlocked && pick.difficulty !== 'tutorial'
-    const endless = unlocked
+    const endlessOk = endlessOpen && pick.difficulty !== 'tutorial'
+    const endless = endlessOpen
       ? `<button type="button" class="pt-card pt-set pt-endless ${endlessOk ? '' : 'dim'}" data-endless><span class="pt-set-text"><b>Endless</b><small>${pick.difficulty === 'tutorial' ? 'Not in the Tutorial' : 'The train never ends'}</small></span><span class="pt-toggle ${pick.endless && endlessOk ? 'on' : ''}">${pick.endless && endlessOk ? 'On' : 'Off'}</span></button>`
-      : `<div class="pt-card pt-set locked"><span class="pt-lock round">${ICON.lock}</span><span class="pt-set-text"><b class="pt-muted">Win 1 Normal to Unlock Endless</b></span></div>`
+      : `<div class="pt-card pt-set locked"><span class="pt-lock round">${ICON.lock}</span><span class="pt-set-text"><b class="pt-muted">Reach the engine on Normal to unlock Endless</b></span></div>`
     const checkpoint = opts.checkpoint && !soloLock
       ? `<button type="button" class="pt-card pt-set pt-start" data-start><span class="pt-set-text"><b>Start: Wagon ${pick.startAt}</b><small>${pick.startAt === 1 ? 'From the rear car' : 'Your checkpoint'}</small></span><span class="pt-toggle on">Switch</span></button>`
       : ''
@@ -107,7 +109,7 @@ export function createPartyUi({ root = document.body } = {}) {
         <h3>Difficulty</h3>
         <div class="pt-row pt-diffs">${diffs}</div>
         ${soloLock ? '<p class="pt-note">The Tutorial is a solo practice ride: the Conductor shows you how to play. No rewards.</p>' : ''}
-        ${unlocked ? '' : `<p class="pt-note">${ICON.lock}Win 1 Normal game to unlock Hard, Endless and Nightmare.</p>`}
+        ${endlessOpen ? '' : `<p class="pt-note">${ICON.lock}Reach the engine on Normal to unlock Hard and Endless. Then clear Hard for Nightmare.</p>`}
         <h3>Settings</h3>
         <div class="pt-row pt-sets">
           <button type="button" class="pt-card pt-set ${solo ? 'dim' : ''}" data-friends>
@@ -140,7 +142,7 @@ export function createPartyUi({ root = document.body } = {}) {
         ...pick,
         size: solo ? 1 : pick.size,
         startAt: solo ? 1 : pick.startAt,
-        endless: pick.endless && opts.unlocked && pick.difficulty !== 'tutorial',
+        endless: pick.endless && opts.endlessOpen && pick.difficulty !== 'tutorial',
         friendsOnly: pick.friendsOnly && pick.size > 1 && !solo,
       })
     }
@@ -201,10 +203,10 @@ export function createPartyUi({ root = document.body } = {}) {
   }
 
   return {
-    // o: { cancelAt() ms left, unlocked, checkpoint (0 = none), onCreate(pick), onCancel() }
+    // o: { cancelAt() ms left, canPick(difficulty), endlessOpen, checkpoint (0 = none), onCreate(pick), onCancel() }
     open(o) {
       opts = o
-      if (!o.unlocked && DIFFICULTY[pick.difficulty]?.locked) pick.difficulty = 'normal'
+      if (!o.canPick(pick.difficulty)) pick.difficulty = 'normal'
       // A new player (the guide's tutorial not done or skipped) starts on the Tutorial.
       if (o.suggestTutorial) pick.difficulty = 'tutorial'
       if (!o.checkpoint) pick.startAt = 1

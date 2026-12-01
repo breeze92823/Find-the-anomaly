@@ -858,3 +858,34 @@
   bottom: auto;
   top: calc(var(--safe-t) + clamp(100px, 14vh, 132px));
 }
+
+/* --- Gear: the flashlight's LIGHT button (touch) and the Polaroid's flash ---------------- */
+.run-btn.light {
+  display: none;
+  right: calc(var(--side) * 0.25);
+  bottom: calc(var(--fire) + var(--side) + 20px);
+}
+.run-hud.has-torch .run-btn.light {
+  display: flex;
+}
+.run-keys span {
+  color: rgba(255, 236, 190, 0.8);
+}
+.run-flash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: #fff;
+  opacity: 0;
+}
+.run-flash.on {
+  animation: run-flash 0.7s ease-out;
+}
+@keyframes run-flash {
+  0% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+  }
+}

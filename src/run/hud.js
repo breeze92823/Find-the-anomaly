@@ -60,18 +60,21 @@ export function createRunHud(actions) {
   const dot = el('div', 'run-dot')
   const reload = el('div', 'run-reload', 'RELOADING')
   const keys = el('div', 'run-keys')
-  // scanner: the scanner is out (LMB/RMB hold to scan); price: Coins per reading (0 = free, the tutorial).
-  const keyState = { scanner: null, price: null }
-  function paintKeys(scanner, price) {
-    if (keyState.scanner === scanner && keyState.price === price) return
-    keyState.scanner = scanner
-    keyState.price = price
+  // scanner: the scanner is out (LMB/RMB hold to scan); price: Coins per reading (0 = free: the
+  // tutorial, or the Polaroid's photo when `photo`); battery: the flashlight's s left (null = no
+  // flashlight: no key hint, no LIGHT button).
+  const keyState = { scanner: null, price: null, battery: null, photo: null }
+  function paintKeys(scanner, price, battery = null, photo = false) {
+    const secs = battery == null ? null : Math.ceil(battery)
+    if (keyState.scanner === scanner && keyState.price === price && keyState.battery === secs && keyState.photo === photo) return
+    Object.assign(keyState, { scanner, price, battery: secs, photo })
+    root.classList.toggle('has-torch', secs != null)
     const mouse = scanner ? [['LMB', 'Hold: Scan'], ['RMB', 'Hold: Scan']] : [['LMB', 'Shoot'], ['RMB', 'Zoom']]
+    const light = secs == null ? [] : [['L', `Light <span>${secs}s</span>`]]
     keys.innerHTML =
-      [...mouse, ['F', 'Ping'], ['C', 'Crouch'], ['G', 'Emotes']].map(([k, t]) => `<div><kbd>${k}</kbd>${t}</div>`).join('') +
-      `<div class="big"><kbd>Q</kbd>Scanner <span>${!price ? 'Free' : `<i class="coin"></i>${price}/scan`}</span></div>`
+      [...mouse, ['F', 'Ping'], ['C', 'Crouch'], ...light, ['G', 'Emotes']].map(([k, t]) => `<div><kbd>${k}</kbd>${t}</div>`).join('') +
+      `<div class="big"><kbd>Q</kbd>Scanner <span>${photo ? 'Free photo' : !price ? 'Free' : `<i class="coin"></i>${price}/scan`}</span></div>`
   }
-  paintKeys(false, 0)
   // The scanner's red corner brackets around the centre while it reads a passenger.
   const scanBox = el('div', 'run-scanbox', '<i></i><i></i><i></i><i></i><b></b>')
   // The tutorial's Conductor: portrait, name, Car n / m and the line being typed out.
@@ -121,12 +124,17 @@ export function createRunHud(actions) {
     }),
     button('ping', 'PING', actions.ping),
     button('scan', 'SCAN', actions.scan),
+    button('light', 'LIGHT', actions.torch), // only with the Flashlight (.has-torch)
     button('sprint', 'RUN', (b) => {
       b.classList.toggle('on')
       actions.sprint(b.classList.contains('on'))
     }),
   )
-  root.append(layers, top, dot, reload, keys, touch, card, bank, spec, scanBox, cond, lastLife, stopEl)
+  // The Polaroid's camera flash.
+  const flashEl = el('div', 'run-flash')
+  const lightBtn = touch.querySelector('.light')
+  root.append(layers, top, dot, reload, keys, touch, card, bank, spec, scanBox, cond, lastLife, stopEl, flashEl)
+  paintKeys(false, 0)
   document.body.appendChild(root)
 
   // Film grain: a small noise canvas repainted ~20 times a second while visible.
@@ -225,6 +233,15 @@ export function createRunHud(actions) {
       lastLifeTimer = setTimeout(() => lastLife.classList.remove('on'), 4200)
     },
     keys: paintKeys,
+    // The LIGHT button lit while the beam is on.
+    torchOn(on) {
+      lightBtn.classList.toggle('on', on)
+    },
+    flash() {
+      flashEl.classList.remove('on')
+      void flashEl.offsetWidth
+      flashEl.classList.add('on')
+    },
     // The streak pot's Coins (0 hides it).
     pot(n) {
       potEl.classList.toggle('on', n > 0)

@@ -8,9 +8,9 @@
 // renders: main power (relays snap it, otherwise it eases), heavy stutter,
 // strobing, the red emergency lamp (it moves to the monster's face in an
 // attack) and the warm spill from the next car through the open door.
-import { Color, DirectionalLight, Fog, HemisphereLight, PMREMGenerator, PointLight, Raycaster, Scene, Vector2, Vector3 } from 'three'
+import { Color, DirectionalLight, Fog, HemisphereLight, PMREMGenerator, PointLight, Raycaster, Scene, SpotLight, Vector2, Vector3 } from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
-import { AUDIO, TRAIN, WAGON } from '../config.js'
+import { AUDIO, GEAR, TRAIN, WAGON } from '../config.js'
 import * as audio from '../audio.js'
 import * as store from '../store.js'
 import * as bloxity from '../bloxity.js'
@@ -96,6 +96,11 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
   const spill = new PointLight(TRAIN.spill, 0, 8, 1.4)
   spill.position.set(O.x, O.y + 1.7, O.z - L / 2 - 0.3)
   scene.add(red, spill)
+  // The flashlight (gear): always in the scene (intensity 0 when off) for the same reason; it
+  // follows the camera in torchStep. No shadows (cheap on mobile).
+  const GF = GEAR.flashlight
+  const torch = new SpotLight(GF.color, 0, GF.distance, GF.angle, 0.45, 1.6)
+  scene.add(torch, torch.target)
 
   // --- Riders, effects, revolver, HUD ------------------------------------------------
   let game = null
@@ -168,6 +173,9 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
     scanT: 0,
     scanWho: null,
     broke: 0,
+    photoFor: '', // the car (wagon:retry) the Polaroid photo was used in
+    torch: false, // the flashlight beam is on
+    battery: 0, // its seconds left in this car
     verdictUntil: 0,
     car: '',
     revivePrice: 0,
@@ -183,6 +191,7 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
     sprint: (on) => setTouchSprint(on),
     spectate: (dir) => cycleWatch(dir),
     cashOut: () => cashOut(),
+    torch: () => toggleTorch(),
   })
   const boarding = createBoarding()
   const results = createResults({
@@ -254,14 +263,52 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
     audio.ping()
   }
 
+  // L / LIGHT: the flashlight (gear). GEAR.flashlight.battery s per wagon; while on, game.js lets
+  // a monster held in the beam show itself (once per wagon).
+  function toggleTorch() {
+    if (!state.active || state.spectating || state.ended || state.boarding >= 0 || game.tutorial) return
+    if (!store.owns('flashlight')) return void runHud.hint('You need a Flashlight (Shop at the station).', 2.5)
+    if (!state.torch && state.battery <= 0) return void runHud.hint('The flashlight is flat until the next wagon.', 2.5)
+    state.torch = !state.torch
+    audio.click?.()
+  }
+  const torchPos = new Vector3()
+  const torchDir = new Vector3()
+  function torchStep(dt) {
+    const G = GEAR.flashlight
+    if (state.torch && (state.spectating || state.ended)) state.torch = false
+    if (state.torch) {
+      state.battery = Math.max(0, state.battery - dt)
+      if (state.battery <= 0) {
+        state.torch = false
+        runHud.hint('The flashlight is flat until the next wagon.', 2.5)
+      }
+    }
+    game.ctx.torch = state.torch
+    runHud.torchOn(state.torch)
+    // The beam: from just under the eye along the view; it sputters in its last second.
+    const sputter = state.battery < 1 ? (Math.random() < 0.3 ? 0.2 : 1) : 1
+    torch.intensity = state.torch ? G.intensity * sputter : 0
+    if (!state.torch) return
+    camera.getWorldPosition(torchPos)
+    camera.getWorldDirection(torchDir)
+    torch.position.copy(torchPos).addScaledVector(torchDir, 0.2)
+    torch.position.y -= 0.12
+    torch.target.position.copy(torchPos).addScaledVector(torchDir, 6)
+  }
+
   // Q / SCAN: takes the scanner out or puts it away. Free in the tutorial; on a real ride every
   // reading is paid (Coins only, game.scanPrice(): about 4x what the wagon pays), so it is a last
   // resort. Taking it out is free and names the price.
   const carKey = () => `${game.state.wagon}:${game.state.retry}`
+  // Polaroid (gear 'camera'): the first reading in every wagon is a free photo.
+  const photoReady = () => !game.tutorial && store.owns('camera') && state.photoFor !== carKey()
+  const readingPrice = () => (game.tutorial || photoReady() ? 0 : game.scanPrice())
   function scan() {
     if (!state.active || state.spectating || state.ended || state.boarding >= 0) return
     if (scanner.out) return void putScannerAway()
-    if (!game.tutorial) {
+    if (photoReady()) runHud.hint('Polaroid: your first reading in this wagon is a free photo.', 3.5)
+    else if (!game.tutorial) {
       const price = game.scanPrice()
       runHud.hint(store.save.coins >= price ? `Scanner: ${price} Coins per reading. Hold on a passenger to scan.` : `Each reading costs ${price} Coins. You have ${store.save.coins}.`, 3.5)
     }
@@ -295,7 +342,7 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
       return
     }
     // Off the tutorial a reading costs Coins: no reading starts without them.
-    const price = game.tutorial ? 0 : game.scanPrice()
+    const price = readingPrice()
     if (price > store.save.coins) {
       state.scanT = 0
       state.scanWho = null
@@ -320,6 +367,11 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
       store.spend(price)
       audio.coins(2)
       runHud.hint(`-${price} Coins`, 1.5)
+    } else if (photoReady()) {
+      state.photoFor = carKey()
+      runHud.flash?.()
+      audio.click?.()
+      runHud.hint('Polaroid: free photo used. The next reading costs Coins.', 2.5)
     }
     // Read: the passenger glows, the screen says what they are.
     const monster = !!who.monster
@@ -367,6 +419,8 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
     vm.root.visible = true
     scanner.reset()
     state.car = ''
+    state.photoFor = ''
+    state.torch = false
     state.scanHeld = false
     state.broke = state.verdictUntil = 0
     renderer.toneMappingExposure = Lt.exposure
@@ -666,15 +720,19 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
 
     passengers.update(dt, sway, jolt, game.ctx)
 
-    // Scanner: a new car (or a re-dressed one) drops the old readings.
+    // Scanner: a new car (or a re-dressed one) drops the old readings; the flashlight gets a
+    // fresh battery and switches off.
     const car = carKey()
     if (car !== state.car) {
       state.car = car
       scanner.clearMarks()
+      state.torch = false
+      state.battery = GEAR.flashlight.battery
     }
     if (scanner.out) scanStep(dt)
     scanner.update(dt, t)
-    runHud.keys(scanner.out, game.tutorial ? 0 : game.scanPrice())
+    torchStep(dt)
+    runHud.keys(scanner.out, readingPrice(), store.owns('flashlight') && !game.tutorial ? state.battery : null, photoReady())
 
     // Footsteps on the runner.
     const dx = player.position.x - state.lastX
@@ -822,6 +880,7 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
     ping,
     scan,
     cashOut: () => cashOut(),
+    torch: () => toggleTorch(),
     toggleCrouch() {
       if (state.active) state.crouch = !state.crouch
     },

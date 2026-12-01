@@ -558,3 +558,33 @@
 .rs-earned li.rs-lost b {
   text-decoration: line-through;
 }
+/* A first engine clear on a difficulty: what it unlocked (PROGRESSION). */
+.rs-unlock {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  margin: 10px auto 4px;
+  padding: 10px 18px;
+  max-width: 520px;
+  border: 1px solid rgba(255, 216, 106, 0.55);
+  border-radius: 12px;
+  background: rgba(255, 196, 64, 0.1);
+  text-align: center;
+}
+.rs-unlock[hidden] {
+  display: none;
+}
+.rs-unlock small {
+  letter-spacing: 0.3em;
+  font-size: clamp(11px, 1.5vmin, 13px);
+  color: #e3b04b;
+}
+.rs-unlock b {
+  font-family: var(--sans);
+  font-size: clamp(18px, 2.8vmin, 24px);
+  color: #ffd86a;
+}
+.rs-unlock span {
+  font-size: clamp(13px, 1.9vmin, 16px);
+}

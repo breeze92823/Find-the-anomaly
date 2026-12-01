@@ -3,7 +3,7 @@
 // server (../Find-the-anomaly-backend, `PlayerDoc`); guests and offline play keep it in this
 // browser. This module only holds the state, tells net.js when it changed (onDirty) and takes a
 // loaded one (hydrate).
-import { ECONOMY } from './config.js'
+import { DIFFICULTY, ECONOMY, ENDLESS, PROGRESSION } from './config.js'
 
 // The server's clock (net.js sets the offset from `serverTime`): the free chest cooldown and the
 // quest day run on it, so changing the device clock gains nothing.
@@ -47,6 +47,9 @@ export function hydrate(raw) {
   save.stats = { ...base.stats, ...src.stats }
   save.quests = { ...base.quests, ...src.quests }
   if (save.quests.day !== today()) save.quests = { day: today(), progress: {}, claimed: {} }
+  // Saves from before the unlock chain: any win used to open Hard / Nightmare / Endless; keep
+  // what those players already had (a Normal clear: Hard and Endless).
+  if (save.stats.clearNormal == null && !(save.stats.rebirths > 0) && save.stats.wins > 0) save.stats.clearNormal = 1
   for (const fn of listeners) fn(save)
 }
 
@@ -114,6 +117,42 @@ export function setStat(key, value) {
 export function best(key, value) {
   if (value <= (save.stats[key] || 0)) return false
   save.stats[key] = value
+  commit()
+  return true
+}
+
+// --- The unlock chain and rebirth (PROGRESSION) -------------------------------------------
+const opened = (needs) => !needs || (save.stats[needs] || 0) >= 1
+export const canPick = (difficulty) => opened(DIFFICULTY[difficulty]?.needs)
+export const endlessOpen = () => opened(ENDLESS.needs)
+export const rebirths = () => save.stats.rebirths || 0
+export const rebirthBonus = () => 1 + rebirths() * PROGRESSION.rebirth.bonus
+export const canRebirth = () => opened(PROGRESSION.rebirth.needs)
+// An engine clear on `difficulty` (game.js). The first one in this Line pays the step's Coins and
+// grants its reward item; returns that step (what it opened) or null.
+export function recordClear(difficulty) {
+  const step = PROGRESSION.steps[difficulty]
+  if (!step) return null
+  const first = !(save.stats[step.stat] > 0)
+  save.stats[step.stat] = (save.stats[step.stat] || 0) + 1
+  if (!first) {
+    commit()
+    return null
+  }
+  if (!owns(step.reward.id)) save.items.push(step.reward.id)
+  addCoins(step.coins) // commits
+  return step
+}
+// The Next Line: back to the start with a permanent Coin bonus.
+export function rebirth() {
+  if (!canRebirth()) return false
+  const R = PROGRESSION.rebirth
+  save.coins = ECONOMY.startCoins
+  save.upgrades = {}
+  save.items = save.items.filter((id) => !R.resetItems.includes(id))
+  if (R.resetItems.includes(save.equipped)) save.equipped = null
+  for (const k of R.resetStats) save.stats[k] = 0
+  save.stats.rebirths = rebirths() + 1
   commit()
   return true
 }

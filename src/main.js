@@ -245,6 +245,7 @@ onKey('KeyE', () => (run.active ? run.cashOut() : lobby.interact())) // run: cas
 onKey('KeyF', () => run.ping())
 onKey('KeyC', () => run.toggleCrouch())
 onKey('KeyQ', () => run.scan())
+onKey('KeyL', () => run.torch()) // run: the flashlight (gear)
 onKey('KeyM', () => hud.toast(audio.toggleMuted() ? 'Sound off (M)' : 'Sound on (M)'))
 const respawnHere = () => (run.active ? run.respawn() : respawn())
 onKey('KeyR', respawnHere)

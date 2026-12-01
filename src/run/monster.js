@@ -310,6 +310,11 @@ export function createMonster(f, rnd, onEvent, ids = [], { shy = false } = {}) {
     aimed: false, // ... dead centre (for aiming)
     behind: false, // it is behind the player
     dist: 99,
+    dot: 0, // cos of the angle between the view and its head
+    // Flashlight (game.js torchStep): s held in the beam, shown to it already this wagon, s lit left.
+    beamT: 0,
+    beamed: false,
+    lit: 0,
     episodes: 0, // how many times it has shown itself this wagon
     get mode() {
       return st.mode
@@ -364,16 +369,26 @@ export function createMonster(f, rnd, onEvent, ids = [], { shy = false } = {}) {
       tmp.copy(headW).sub(ctx.camPos)
       api.dist = tmp.length()
       const dot = tmp.dot(ctx.camFwd) / api.dist
+      api.dot = dot
       api.seen = f.root.visible && api.dist < 17 && dot > 0.955
       api.aimed = api.dist < 17 && dot > 0.992
       api.behind = dot < -0.2
 
       if (st.mode === 'idle') {
         for (const key in out) out[key] = 0
+        // Caught in the flashlight's beam (api.lit s left, game.js): dark-only anomalies with
+        // `beam` show as if the lights were out.
+        const dark = ctx.dark
+        const beamDark = api.lit > 0 ? Math.min(1, api.lit / 0.3) : 0
         for (const a of list) {
           if (a.def.trigger === 'tell' && !a.on) continue
+          if (a.def.beam && beamDark > dark) ctx.dark = beamDark
           a.def.update(a, api, dt, ctx, out)
+          ctx.dark = dark
         }
+        // Whatever it is, its eyes catch the beam like an animal's (so the flashlight helps
+        // against the subtle tier 3-4 kinds deep in the train too).
+        if (beamDark > 0) out.eyes = Math.max(out.eyes, beamDark * 0.8)
         if (life) {
           life.still = out.still > 0.5
           life.fidget = out.fidget > 0.5

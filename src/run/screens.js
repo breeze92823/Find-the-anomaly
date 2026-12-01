@@ -129,6 +129,7 @@ export function createResults(actions) {
        <p class="rs-mode"></p>
        <h1 class="rs-title"></h1>
        <p class="rs-sub"></p>
+       <div class="rs-unlock" hidden></div>
        <div class="rs-stats"></div>
        <div class="rs-panels">
          <section class="rs-panel rs-earned"><h3>Coins Earned</h3><ul></ul><div class="rs-total"><span>Total</span><b></b></div></section>
@@ -249,6 +250,11 @@ export function createResults(actions) {
       else if (s.it.length) line = `You missed one.<br>${esc(s.it[0].desc)}`
       else line = 'The clock ran out.<br>It was right there.'
       $('.rs-line').innerHTML = line
+      // A first engine clear on this difficulty (PROGRESSION): what it opened and its reward.
+      const u = s.unlocked
+      const unlockEl = $('.rs-unlock')
+      unlockEl.hidden = !u
+      if (u) unlockEl.innerHTML = `<small>UNLOCKED</small><b>${esc(u.opens)}</b><span>${u.reward.icon} ${esc(u.reward.name)} · ${COIN}+${fmt(u.coins)}</span>`
       reviveState()
       root.classList.add('on')
       freeCursor()

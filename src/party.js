@@ -23,7 +23,6 @@ const REFUSED = {
 }
 
 // Hard / Nightmare / Endless open after the first Win on Normal or harder.
-export const hasWonNormal = () => (store.save.stats.wins || 0) >= 1
 export const checkpointOpen = () => (store.save.stats.reached || 0) >= TRAIN.checkpoint
 
 // onBoard(opts) the party departs; onReboard(opts) a `board` while already riding (Ride Again).
@@ -90,7 +89,8 @@ export function createParty({ hud, ui, onBoard, onReboard }) {
     ui.open({
       cancelAt: () => (online() ? bay(joined)?.cancelAt ?? 0 : local[joined]?.cancelAt ?? 0) - now(),
       checkpoint: checkpointOpen() ? TRAIN.checkpoint : 0,
-      unlocked: hasWonNormal(),
+      canPick: store.canPick, // (difficulty) -> open in the unlock chain (PROGRESSION)
+      endlessOpen: store.endlessOpen(),
       suggestTutorial: store.tutorialPending(),
       onCreate: (opts) => create(opts),
       onCancel: () => cancel(),
@@ -103,11 +103,10 @@ export function createParty({ hud, ui, onBoard, onReboard }) {
     let friends = []
     if (opts.friendsOnly && opts.size > 1) friends = (await bloxity.getFriends()).map((f) => String(f._id ?? f.id ?? '')).filter(Boolean)
     if (joined !== i) return // stepped out while the friends list loaded
-    const locked = !hasWonNormal()
-    const difficulty = locked && DIFFICULTY[opts.difficulty]?.locked ? 'normal' : opts.difficulty
+    const difficulty = store.canPick(opts.difficulty) ? opts.difficulty : 'normal'
     // The tutorial is a solo practice ride from the first car (the server enforces it too).
     const solo = !!DIFFICULTY[difficulty]?.solo
-    const msg = { size: solo ? 1 : opts.size, difficulty, endless: !locked && opts.endless, friendsOnly: !solo && opts.friendsOnly, startAt: solo ? 1 : opts.startAt ?? 1, friends: solo ? [] : friends }
+    const msg = { size: solo ? 1 : opts.size, difficulty, endless: store.endlessOpen() && opts.endless, friendsOnly: !solo && opts.friendsOnly, startAt: solo ? 1 : opts.startAt ?? 1, friends: solo ? [] : friends }
     ui.close()
     if (online()) return netSend('createParty', msg)
     // Offline: the same flow, solo.
