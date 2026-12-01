@@ -1,5 +1,5 @@
 import { ACESFilmicToneMapping, Clock, Group, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, WebGLRenderer } from 'three'
-import { AD_REWARD, CAMERA, ECONOMY, graphicsPreset, PHYSICS, RENDER, SPAWN, SPAWN_FACING } from './config.js'
+import { AD_REWARD, ADAPTIVE_RES, CAMERA, ECONOMY, graphicsPreset, PHYSICS, RENDER, SPAWN, SPAWN_FACING } from './config.js'
 import * as bloxity from './bloxity.js'
 import { install as installInput, onKey } from './input.js'
 import { installTouch } from './touch.js'
@@ -38,7 +38,9 @@ function applySetting(key, value) {
   else if (key === 'graphics_quality' && renderer) {
     const next = graphicsPreset(value)
     renderer.shadowMap.enabled = next.shadows
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, next.dpr))
+    maxDpr = Math.min(window.devicePixelRatio, next.dpr)
+    adaptFloor = Math.min(ADAPTIVE_RES.minDpr, maxDpr)
+    renderer.setPixelRatio(maxDpr)
     lobby?.setShadows(next)
     run?.setQuality(next)
     postfx?.configure(next)
@@ -57,7 +59,8 @@ renderer.toneMapping = ACESFilmicToneMapping
 renderer.toneMappingExposure = RENDER.exposure
 renderer.shadowMap.enabled = preset.shadows
 renderer.shadowMap.type = PCFSoftShadowMap
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, preset.dpr))
+let maxDpr = Math.min(window.devicePixelRatio, preset.dpr) // the preset's; adaptive resolution stays under it
+renderer.setPixelRatio(maxDpr)
 document.body.appendChild(renderer.domElement)
 installInput(() => bloxity.showMenu(), renderer.domElement) // Esc opens the portal menu
 
@@ -74,8 +77,59 @@ function resize() {
   lobby?.fx.resize(window.innerHeight * renderer.getPixelRatio(), camera.fov)
   run?.resize(window.innerHeight * renderer.getPixelRatio(), camera.fov)
 }
-window.addEventListener('resize', resize)
+// Phones: rotation and the browser bars sliding in/out resize the visual viewport, sometimes
+// without a window resize; batch them into one resize per frame.
+let resizeQueued = false
+function queueResize() {
+  if (resizeQueued) return
+  resizeQueued = true
+  requestAnimationFrame(() => {
+    resizeQueued = false
+    resize()
+  })
+}
+window.addEventListener('resize', queueResize)
+window.visualViewport?.addEventListener('resize', queueResize)
+window.addEventListener('orientationchange', queueResize)
 resize()
+
+// Adaptive resolution (ADAPTIVE_RES, touch devices): trade pixels for frame rate only while the
+// device struggles, then climb back to the preset's sharpness.
+// A drop that does not make frames faster (a 30 fps cap: iOS Low Power Mode, a throttled tab) is
+// undone and the floor raised, so quality is never traded for nothing.
+let frameAvg = 1000 / 60
+let adaptWait = ADAPTIVE_RES.every
+let adaptFloor = Math.min(ADAPTIVE_RES.minDpr, maxDpr)
+let dropFrom = null // { dpr, ms } before the last drop, until it has been judged
+function setDpr(dpr) {
+  renderer.setPixelRatio(dpr)
+  resize()
+  frameAvg = 1000 / 60 // judge the new size on its own frames
+}
+function adaptResolution(dt) {
+  if (!ADAPTIVE_RES.enabled || dt <= 0) return
+  frameAvg += (Math.min(dt, 0.1) * 1000 - frameAvg) * 0.05
+  if ((adaptWait -= dt) > 0) return
+  adaptWait = ADAPTIVE_RES.every
+  const now = renderer.getPixelRatio()
+  if (now > maxDpr + 0.01) return setDpr(maxDpr) // the preset went down
+  if (dropFrom) {
+    const helped = frameAvg < dropFrom.ms * 0.9
+    if (!helped) {
+      adaptFloor = dropFrom.dpr
+      const back = dropFrom.dpr
+      dropFrom = null
+      return setDpr(back)
+    }
+    dropFrom = null
+  }
+  if (frameAvg > ADAPTIVE_RES.slowMs && now > adaptFloor + 0.01) {
+    dropFrom = { dpr: now, ms: frameAvg }
+    setDpr(Math.max(adaptFloor, now - ADAPTIVE_RES.step))
+  } else if (frameAvg < ADAPTIVE_RES.fastMs && now < maxDpr - 0.01) {
+    setDpr(Math.min(maxDpr, now + ADAPTIVE_RES.step))
+  }
+}
 
 for (const key of Object.keys(bloxity.settings)) applySetting(key, bloxity.settings[key])
 
@@ -362,6 +416,7 @@ renderer.setAnimationLoop(() => {
   }
   remotes.update(dt) // the other real players (lobby: everyone; run: own party on this wagon)
   postfx.render()
+  if (!shownLoading) adaptResolution(dt)
 
   // Loading ends once the scene has drawn and the avatar has had its chance (max ~5 s).
   if (shownLoading) {

@@ -858,6 +858,32 @@
   bottom: auto;
   top: calc(var(--safe-t) + clamp(100px, 14vh, 132px));
 }
+/* Short landscape phones: one compact row (pot beside Cash Out) so it stays clear of the thumb
+   buttons (SCAN sits under it on the right). */
+@media (max-height: 480px) {
+  .run-stop {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 2px 16px;
+    width: min(360px, calc(100vw - var(--safe-l) - var(--safe-r) - 24px));
+    padding: 6px 12px 8px;
+  }
+  .run-stop small {
+    flex-basis: 100%;
+  }
+  .run-stop-pot {
+    font-size: 26px;
+  }
+  .run-stop-cash {
+    min-height: 44px;
+  }
+  .run-stop-note {
+    flex-basis: 100%;
+    font-size: 11px;
+    line-height: 1.25;
+  }
+}
 
 /* --- Gear: the flashlight's LIGHT button (touch) and the Polaroid's flash ---------------- */
 .run-btn.light {

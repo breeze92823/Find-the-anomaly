@@ -22,14 +22,16 @@ const ICONS = {
 
 const coin = '<i></i>'
 const TIER_NAMES = { 1: 'Obvious', 2: 'Medium', 3: 'Subtle', 4: 'Heard' }
-const TRIGGER_ICONS = { tell: '🦴', always: '🧍', blackout: '🌑', watch: '👀', zoom: '🔍', audio: '👂' }
+const TRIGGER_ICONS = { flash: '💡', dark: '🌑', tell: '🦴', always: '🧍', blackout: '🌑', watch: '👀', zoom: '🔍', audio: '👂' }
 const TRIGGER_HINTS = {
+  flash: 'Shows for a moment when the lights come back.',
+  dark: 'Moves while the lights are out. Check when they return.',
   tell: 'It does something now and then. Keep watching.',
   always: 'Something about it is always wrong.',
   blackout: 'Only shows when the lights go out.',
   watch: 'It reacts to being looked at.',
   zoom: 'Aim straight at it.',
-  audio: 'Listen first. Then watch its head.',
+  audio: 'When the lights come back, listen. Then watch its head.',
 }
 const fmt = (n) => Math.floor(n).toLocaleString('en-US')
 const el = (tag, cls, html) => {

@@ -531,6 +531,39 @@
     max-width: 40vw;
   }
 }
+/* The buttons (Ride Again / Back to Station / Revive): on phones the card is taller than the
+   screen, so they stay pinned to the bottom of the scroll instead of hiding below the fold. */
+.rs-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+}
+@media (max-width: 720px), (max-height: 520px) {
+  .rs-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    margin-bottom: calc(-1 * (var(--safe-b) + 18px));
+    padding: 18px 0 calc(var(--safe-b) + 12px);
+    background: linear-gradient(180deg, rgba(21, 2, 8, 0) 0, #150208 18px);
+  }
+  .rs.won .rs-actions {
+    background: linear-gradient(180deg, rgba(18, 13, 4, 0) 0, #120d04 18px);
+  }
+  .rs-actions .rs-buttons {
+    width: 100%;
+    flex-wrap: nowrap;
+    gap: 10px;
+  }
+  .rs-actions .rs-btn {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .rs-actions .rs-revive {
+    margin-top: 10px;
+  }
+}
 /* Short landscape phones: tighter boarding card. */
 @media (max-height: 460px) {
   .bs-bar {

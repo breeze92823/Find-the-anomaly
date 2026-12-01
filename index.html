@@ -10,6 +10,10 @@
     <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Oswald:wght@400;500;600&family=Cormorant+Garamond:ital,wght@0,500;1,500&display=swap" rel="stylesheet" />
     <style>
       html, body { margin: 0; height: 100%; overflow: hidden; background: #120c08; overscroll-behavior: none; }
+      /* Phones: the dynamic viewport follows the browser bars; no double-tap zoom or text inflation. */
+      @supports (height: 100dvh) { html, body { height: 100dvh; } }
+      html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+      body { touch-action: manipulation; }
       canvas { display: block; touch-action: none; }
       body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
     </style>

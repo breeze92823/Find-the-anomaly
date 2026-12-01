@@ -104,19 +104,17 @@ const mergeAll = (list) => {
 
 const ease = (k) => (k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k))
 const clamp01 = (k) => (k < 0 ? 0 : k > 1 ? 1 : k)
-const approach = (v, target, up, down, dt) => v + (target - v) * Math.min(1, dt * (target > v ? up : down))
 
 // --- Builder ----------------------------------------------------------------------------
 // f: a figure from passengers.js buildFigure(..., { monster: true }); ids: its anomalies
-// (run/anomalies.js); shy: episodes pull back when watched.
-export function createMonster(f, rnd, onEvent, ids = [], { shy = false } = {}) {
+// (run/anomalies.js). It looks human until game.js opens a reveal window (show(len)).
+export function createMonster(f, rnd, onEvent, ids = []) {
   const S = sharedMats()
   const skin = WAGON.colors.skin
   const flesh = fleshMaterial()
   const U = flesh.userData.u
   for (const mesh of [f.body, f.head, ...f.arms]) mesh.material = flesh
   const torsoY = f.neckY - 0.34
-  if (ids.includes('tall')) f.sway.scale.set(0.96, 1.11, 0.96)
 
   // Neck: a column of vertebrae (unit height, scaled to the stretch).
   const neckParts = [tint(new CylinderGeometry(0.062, 0.08, 1, 10, 1, true).translate(0, 0.5, 0), skin)]
@@ -242,19 +240,19 @@ export function createMonster(f, rnd, onEvent, ids = [], { shy = false } = {}) {
   const st = {
     mode: 'idle', // idle | reveal | dead | lunge
     t: 0,
-    k: { stretch: 0, turn: 0, tilt: 0, nod: 0, jaw: 0, face: 0, eyes: 0, mouth: 0, extra: 0, lift: 0, stareK: 0, claws: 0 },
+    k: { stretch: 0, turn: 0, tilt: 0, nod: 0, jaw: 0, face: 0, eyes: 0, mouth: 0, extra: 0, lift: 0, stareK: 0, claws: 0, grow: 0 },
+    win: 0, // s of the reveal window left
+    wk: 0, // 0..1 the window snapping in / out
     burnAt: 0,
     from: new Vector3(),
   }
-  const out = { stretch: 0, turn: 0, tilt: 0, nod: 0, jaw: 0, face: 0, eyes: 0, mouth: 0, extra: 0, lift: 0, still: 0, fidget: 0, late: 0, stareK: 0, armJerk: 0 }
+  const out = { stretch: 0, turn: 0, tilt: 0, nod: 0, jaw: 0, face: 0, eyes: 0, mouth: 0, extra: 0, lift: 0, still: 0, late: 0, stareK: 0, armJerk: 0, armsUp: 0, grow: 0 }
   const headW = new Vector3()
   const tmp = new Vector3()
   const tmp2 = new Vector3()
 
   // Anomaly instances.
-  const list = ids.map((id) => ({ def: BY_ID[id], on: false, t: 0 }))
-  const tells = list.filter((a) => a.def.trigger === 'tell')
-  for (const a of list) if (a.def.trigger !== 'tell') a.def.start?.(a, null, rnd)
+  const list = ids.map((id) => ({ def: BY_ID[id] })).filter((a) => a.def)
 
   const emit = (name) => {
     f.head.getWorldPosition(headW)
@@ -301,6 +299,8 @@ export function createMonster(f, rnd, onEvent, ids = [], { shy = false } = {}) {
       e.pivot.rotation.set(-0.35 - k.extra * 0.55 + Math.sin(t * 1.7 + e.side) * 0.1, e.side * 0.35, e.side * (0.4 + k.extra * 0.95 + Math.sin(t * 2.3 + e.side * 2) * 0.08))
     }
     f.root.position.y = k.lift
+    // Too Tall: a little too long everywhere while it shows.
+    f.sway.scale.set(1 - k.grow * 0.04, 1 + k.grow * 0.12, 1 - k.grow * 0.04)
   }
 
   const api = {
@@ -311,22 +311,19 @@ export function createMonster(f, rnd, onEvent, ids = [], { shy = false } = {}) {
     behind: false, // it is behind the player
     dist: 99,
     dot: 0, // cos of the angle between the view and its head
-    // Flashlight (game.js torchStep): s held in the beam, shown to it already this wagon, s lit left.
+    // Flashlight (game.js torchStep): s held in the beam, shown to it already this wagon.
     beamT: 0,
     beamed: false,
-    lit: 0,
-    episodes: 0, // how many times it has shown itself this wagon
+    episodes: 0, // reveal windows it has had this wagon
     get mode() {
       return st.mode
     },
     get alive() {
       return st.mode === 'idle'
     },
-    get hasTells() {
-      return tells.length > 0
-    },
-    get telling() {
-      return tells.some((a) => a.on)
+    // In a reveal window now.
+    get showing() {
+      return st.win > 0
     },
     emit,
     headWorld(out) {
@@ -334,14 +331,20 @@ export function createMonster(f, rnd, onEvent, ids = [], { shy = false } = {}) {
       out.y += 0.2
       return out
     },
-    // Starts one of its episodes (if it has any and none is running).
-    tell(hold) {
-      if (st.mode !== 'idle' || !tells.length || tells.some((a) => a.on)) return false
-      const a = tells[Math.floor(rnd() * tells.length)]
-      Object.assign(a, { on: true, t: 0, hold, shy, seenAt: -1, crack: 0 })
-      api.episodes++
-      a.def.start?.(a, api, rnd)
+    // A reveal window: its anomalies snap in for `len` s, then snap out (game.js flickers the
+    // lights as they go). A window already open is only extended.
+    show(len) {
+      if (st.mode !== 'idle') return false
+      if (st.win <= 0) {
+        api.episodes++
+        for (const a of list) a.def.start?.(a, api, rnd)
+      }
+      st.win = Math.max(st.win, len)
       return true
+    },
+    // Ends a window at once (a kill, the attack).
+    hide() {
+      st.win = 0
     },
     // Shot: shriek, convulse, burn to ash.
     reveal() {
@@ -376,38 +379,34 @@ export function createMonster(f, rnd, onEvent, ids = [], { shy = false } = {}) {
 
       if (st.mode === 'idle') {
         for (const key in out) out[key] = 0
-        // Caught in the flashlight's beam (api.lit s left, game.js): dark-only anomalies with
-        // `beam` show as if the lights were out.
-        const dark = ctx.dark
-        const beamDark = api.lit > 0 ? Math.min(1, api.lit / 0.3) : 0
+        // The reveal window snaps in (~0.07 s) and out (~0.09 s, under the lights' flicker).
+        st.win = Math.max(0, st.win - dt)
+        st.wk = st.win > 0 ? Math.min(1, st.wk + dt / 0.07) : Math.max(0, st.wk - dt / 0.09)
+        const wk = ease(st.wk)
         for (const a of list) {
-          if (a.def.trigger === 'tell' && !a.on) continue
-          if (a.def.beam && beamDark > dark) ctx.dark = beamDark
-          a.def.update(a, api, dt, ctx, out)
-          ctx.dark = dark
+          a.def.inDark?.(a, api, dt, ctx)
+          if (wk > 0) a.def.show(a, api, dt, ctx, out, wk)
         }
-        // Whatever it is, its eyes catch the beam like an animal's (so the flashlight helps
-        // against the subtle tier 3-4 kinds deep in the train too).
-        if (beamDark > 0) out.eyes = Math.max(out.eyes, beamDark * 0.8)
         if (life) {
           life.still = out.still > 0.5
-          life.fidget = out.fidget > 0.5
+          life.fidget = false
           life.late = out.late > 0.5
           life.jerk = out.armJerk
         }
-        // Ease toward the targets: fast for snaps and the dark, slower to fade.
-        k.stretch = out.stretch // episodes are already shaped
+        // The window is already shaped (snaps in and out), so the pose follows it directly.
+        k.stretch = out.stretch
         k.turn = out.turn
         k.tilt = out.tilt
         k.nod = out.nod
-        k.jaw = approach(k.jaw, out.jaw, 10, 8, dt)
-        k.face = approach(k.face, out.face, 6, 5, dt)
-        k.eyes = approach(k.eyes, out.eyes, 9, 6, dt)
-        k.mouth = approach(k.mouth, out.mouth, 14, 6, dt)
-        k.extra = approach(k.extra, out.extra, 3, 7, dt)
-        k.lift = approach(k.lift, out.lift, 2, 2, dt)
+        k.jaw = out.jaw
+        k.face = out.face
+        k.eyes = out.eyes
+        k.mouth = out.mouth
+        k.extra = out.extra
+        k.lift = out.lift
+        k.grow = out.grow
         k.stareK = out.stareK
-        k.claws = approach(k.claws, out.extra, 4, 7, dt)
+        k.claws = out.extra
         U.uPulse.value = k.eyes * (0.5 + Math.sin(ctx.t * 6) * 0.3)
         apply(k, dt, ctx)
         // Head: extra rotation on top of the rider's own look; the stare turns it to the camera.
@@ -423,6 +422,14 @@ export function createMonster(f, rnd, onEvent, ids = [], { shy = false } = {}) {
         head.rotation.x += k.nod
         if (k.stareK > 0.01) head.rotation.x *= 1 - k.stareK * 0.8
         if (out.armJerk > 0) for (const [i, a] of f.arms.entries()) a.rotation.x = a.userData.base.x + Math.sin(ctx.t * 61 + i * 2) * 0.4 * out.armJerk
+        // Hands Up: both arms straight up over the head, a little spread.
+        if (out.armsUp > 0) {
+          for (const [i, a] of f.arms.entries()) {
+            const b = a.userData.base
+            a.rotation.x = b.x + (-2.9 - b.x) * out.armsUp
+            a.rotation.z = b.z + (i ? 1 : -1) * 0.25 * out.armsUp
+          }
+        }
         return
       }
 

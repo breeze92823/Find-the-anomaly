@@ -172,6 +172,12 @@ export function installTouch(actions) {
   document.body.appendChild(root)
 
   setVisible(COARSE_POINTER)
+  // iOS Safari ignores user-scalable=no: block its pinch-zoom gestures, and the long-press
+  // callout menu that a held thumb (joystick, FIRE, scanner) would otherwise open.
+  for (const type of ['gesturestart', 'gesturechange', 'gestureend']) document.addEventListener(type, (e) => e.preventDefault(), { passive: false })
+  document.addEventListener('contextmenu', (e) => {
+    if (document.body.classList.contains('touch-ui')) e.preventDefault()
+  })
   // Whatever the player last used decides which controls are on screen.
   window.addEventListener(
     'pointerdown',

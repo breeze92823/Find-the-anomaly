@@ -136,11 +136,13 @@ export function createResults(actions) {
          <section class="rs-panel rs-daily"><h3>Daily Challenges</h3><ul></ul><p class="rs-foot"></p></section>
        </div>
        <p class="rs-line"></p>
-       <div class="rs-buttons">
-         <button type="button" class="rs-btn rs-again"></button>
-         <button type="button" class="rs-btn rs-leave light"></button>
+       <div class="rs-actions">
+         <div class="rs-buttons">
+           <button type="button" class="rs-btn rs-again"></button>
+           <button type="button" class="rs-btn rs-leave light"></button>
+         </div>
+         <button type="button" class="rs-revive"><span class="rs-revive-text"><b>Revive</b><small>On the Last Wagon</small></span><span class="rs-price"></span></button>
        </div>
-       <button type="button" class="rs-revive"><span class="rs-revive-text"><b>Revive</b><small>On the Last Wagon</small></span><span class="rs-price"></span></button>
      </div></div>`,
   )
   document.body.appendChild(root)
@@ -230,6 +232,7 @@ export function createResults(actions) {
         stat('Wagons', s.endless ? `${s.cleared}` : `${s.cleared} / ${s.total}`) + stat('Correct', s.correct) + stat('Wrong', s.wrong, s.wrong ? 'bad' : '') + stat('Time', clock(s.time))
       const rows = [
         ['Anomalies eliminated', s.coins.kills],
+        ...(s.coins.caught ? [['Caught in the act', s.coins.caught]] : []),
         ['New anomaly discovered', s.coins.discover],
         ['Wagons cleared', s.coins.wagons],
       ]

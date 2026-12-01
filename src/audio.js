@@ -238,7 +238,7 @@ function loop(kind, filterType, freq, q, level, dest = null) {
 }
 
 function startAmbience() {
-  loop('brown', 'lowpass', 220, 0.6, 0.9) // the hall's low room tone
+  loop('brown', 'lowpass', 220, 0.6, AUDIO.roomTone) // the hall's low room tone
   const vent = loop('pink', 'bandpass', 700, 0.5, 0.18) // air handling
   // Slow drift on the vent so it breathes instead of droning.
   const lfo = ctx.createOscillator()

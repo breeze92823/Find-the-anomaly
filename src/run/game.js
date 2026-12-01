@@ -4,12 +4,15 @@
 //            lights stutter on, the wagon card lands; a short grace.
 //   hunt   - the clock runs; the blackout director kills the lights now and
 //            then (cut, rolling down the car toward you, or a stuttering
-//            brownout), on the level table's rhythm but always often enough for
-//            a monster that only shows in the dark; episodes go to the monster
-//            that has shown itself least, so each one shows at least twice
-//            before the clock runs out, and near the end every hidden one shows
-//            once more ('last chance'). The monsters give themselves away through
-//            their anomalies (run/anomalies.js), picked per wagon from its tiers.
+//            brownout), on the level table's rhythm but at least
+//            TRAIN.reveal.minBlackouts times per wagon, plus one more near the end
+//            ('last chance'). The monsters look human with the lights on. When the
+//            lights come back after a blackout, a reveal window opens: for the
+//            wagon's `window` s (+ Sharp Eyes) they show their anomalies
+//            (run/anomalies.js, picked per wagon from its tiers), then a flicker of
+//            the lights ends it. Late wagons (oneAtATime) reveal one monster per
+//            blackout, the one shown least. A kill in the window (or just after)
+//            pays 'Caught in the act' Coins.
 //            Shooting an innocent: in the tutorial it costs a life and the wagon
 //            starts again, reshuffled; anywhere else that player is out (it comes for
 //            them, then they spectate the team). Time running out means it comes for you.
@@ -97,11 +100,11 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
     revives: 0,
     kills: 0, // monsters this player shot ("Correct")
     wrongTotal: 0, // wrong shots this run
-    coins: { kills: 0, discover: 0, wagons: 0, bonus: 0, pot: 0 }, // Coins this run, by source
+    coins: { kills: 0, caught: 0, discover: 0, wagons: 0, bonus: 0, pot: 0 }, // Coins this run, by source
     pot: 0, // streak pot (TRAIN.pot): paid on cash-out or at the engine, lost if the run ends badly
     stop: false, // at a station stop now (door open after a stop wagon): cashOut() is possible
     time: 0,
-    nextTell: 0,
+    win: null, // the reveal window: { delay (s before it opens), left (s), len, who: [monsters] }
     earned: 0,
     cleared: 0,
     cause: '', // what started the attack: 'time' | 'shot'
@@ -164,9 +167,9 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
     const base = TRAIN.wagons[i]
     const d = diff()
     const F = TRAIN.floor
-    // Harder modes start further up the curve (time / tellHold) and climb it faster (the ramps).
+    // Harder modes start further up the curve (time / window) and climb it faster (the ramps).
     let kTime = d.time * (d.timeRamp ?? 1) ** i * Math.max(ENDLESS.minTime, ENDLESS.timePerLap ** lap(S.wagon))
-    let kTell = d.tellHold * (d.tellRamp ?? 1) ** i
+    let kWin = d.window * (d.windowRamp ?? 1) ** i
     let decoys = base.decoys + (d.decoys ?? 0)
     let monsters = base.monsters
     // Big parties deep in the train: more of them (TRAIN.teamScale; same for every teammate).
@@ -177,13 +180,13 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
     }
     if (assisted(i)) {
       kTime *= TRAIN.assist.time
-      kTell *= TRAIN.assist.tellHold
+      kWin *= TRAIN.assist.window
       decoys += TRAIN.assist.decoys
     }
     lvl = {
       ...base,
       time: Math.max(F.time, Math.round(base.time * kTime)),
-      tellHold: Math.max(F.tellHold, base.tellHold * kTell),
+      window: Math.max(F.window, base.window * kWin),
       decoys: Math.max(0, decoys),
       monsters,
       riders: Math.round(base.riders * R.passengers),
@@ -220,7 +223,7 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
     const monsters = []
     for (let i = 0; i < w.monsters; i++) monsters.push(S.forced?.[i] ?? pickAnomalies(w.tiers, w.anomalies, rnd, monsters.flat()))
     S.forced = null
-    passengers.populate(seed, { riders: w.riders, monsters, decoys: w.decoys, shy: S.wagon + 1 >= TRAIN.shyFrom })
+    passengers.populate(seed, { riders: w.riders, monsters, decoys: w.decoys })
     setMood?.(mood(), rnd, isBoss())
     ride.brake = 0
     S.braking = -1
@@ -229,6 +232,7 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
     S.nextBlackout = w.blackout.first + rand(-1, 2)
     S.blackoutLeft = 0
     S.blackouts = 0
+    S.win = null
     S.rolling = null
     S.warned = false
     S.lastChance = false
@@ -240,7 +244,6 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
     light.spill = 0
     door.silhouette.visible = false
     S.silhouette = false
-    S.nextTell = S.wagon === 0 ? rand(4, 6) : rand(w.tellEvery[0] * 0.6, w.tellEvery[1] * 0.6)
   }
 
   function boot(time) {
@@ -293,6 +296,7 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
     hud.conductor?.show(R.tutorial)
     S.learned = []
     S.saidDark = false
+    S.saidShow = false
     S.earned = 0
     S.cleared = 0
     S.retry = 0
@@ -301,7 +305,7 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
     S.kills = 0
     S.wrongTotal = 0
     S.lunger = S.last = null
-    S.coins = { kills: 0, discover: 0, wagons: 0, bonus: 0, pot: 0 }
+    S.coins = { kills: 0, caught: 0, discover: 0, wagons: 0, bonus: 0, pot: 0 }
     S.pot = 0
     S.stop = false
     S.cloverUsed = false // Lucky Clover: one forgiven wrong shot per ride
@@ -341,7 +345,19 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
       if (coins) store.addCoins(coins)
       S.earned += coins
       S.coins.kills += coins
+      // Caught in the act: shot while its reveal window is on, or just after the flicker.
+      const caught = !R.tutorial && S.clock <= (who.monster.caughtUntil ?? -1) ? Math.round(level().reward * TRAIN.caught.perReward * coinBonus()) : 0
+      if (caught) {
+        store.addCoins(caught)
+        S.earned += caught
+        S.coins.caught += caught
+      }
       startReveal(who.monster)
+      if (caught) {
+        const left = alive().length
+        audio.coins(2)
+        hud.hint(`Caught in the act! +${caught} Coins${left ? (left === 1 ? ' · One more.' : ` · ${left} more.`) : ''}`, 3)
+      }
       return 'monster'
     }
     if (who.monster) return 'hit'
@@ -373,6 +389,7 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
     }
     S.blackouts++
     S.warned = false
+    endWindow(false)
     if (isBoss()) {
       // The engine car: in the dark, every one of them still alive moves closer.
       const wagonNow = S.wagon
@@ -406,40 +423,86 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
     light.emergency = red
     S.blackoutLeft = len
   }
-  function lightsBack() {
+  // reveal: the director's blackout is over, so the reveal window opens (not after a kill).
+  function lightsBack(reveal = false) {
     S.blackoutLeft = 0
     S.rolling = null
     light.roll = null
     audio.relay(true)
     light.power = 1
-    light.flicker = 0.9
+    // A clean return when they are about to show (a long stutter would hide the window).
+    light.flicker = reveal ? 0.12 : 0.9
     light.emergency = mood().red
+    if (reveal) openWindow()
   }
-  const showsInDark = (m) => m.ids.some((id) => BY_ID[id]?.trigger === 'blackout')
-  // Fairness: a monster that only shows in the dark gets at least two blackouts
-  // before the clock runs out (every wagon gets at least one).
+
+  // --- The reveal window (TRAIN.reveal) ---------------------------------------------------
+  // Opens as the lights come back: after a short settle (and from TRAIN.reveal.delayFrom a random
+  // wait) every monster, or on a oneAtATime wagon the one shown least, shows its anomalies for the
+  // wagon's window (+ Sharp Eyes); then the lights flicker and it is gone. Decoys stir too.
+  const windowLen = () => level().window + store.upgradeLevel('vision') * TRAIN.sharpEyesPerLevel
+  function openWindow() {
+    const w = level()
+    const live = alive()
+    if (!live.length || S.phase !== 'hunt') return
+    let who = live
+    if (w.oneAtATime && live.length > 1) {
+      const least = Math.min(...live.map((m) => m.episodes))
+      const pool = live.filter((m) => m.episodes === least)
+      who = [pool[Math.floor(Math.random() * pool.length)]]
+    }
+    const V = TRAIN.reveal
+    const delay = V.settle + (S.wagon + 1 >= V.delayFrom ? Math.random() * V.delay : 0)
+    const len = windowLen()
+    S.win = { delay, left: len, len, who }
+    passengers.stir(delay + len)
+  }
+  function windowStep(dt) {
+    const W = S.win
+    if (!W) return
+    if (W.delay > 0) {
+      W.delay -= dt
+      if (W.delay <= 0) {
+        for (const m of W.who) {
+          if (!m.alive) continue
+          m.show(W.len + 0.1) // endWindow() hides it, in step with the flicker
+          m.caughtUntil = S.clock + W.len + TRAIN.caught.grace
+        }
+        if (R.tutorial && !S.saidShow) {
+          S.saidShow = true
+          say(TUTORIAL.reveal)
+        }
+      }
+      return
+    }
+    W.left -= dt
+    if (W.left <= 0) endWindow(true)
+  }
+  // flicker: the lights stutter as it ends (the normal end); otherwise it is just cut.
+  function endWindow(flicker) {
+    if (!S.win) return
+    const opened = S.win.delay <= 0
+    S.win = null
+    for (const m of passengers.monsters) m.hide?.()
+    if (flicker && opened) light.flicker = Math.max(light.flicker, TRAIN.reveal.flicker)
+  }
+
+  // A 'dark' kind (run/anomalies.js) counts for the darkfinds quest.
+  const showsInDark = (m) => m.ids.some((id) => BY_ID[id]?.dark)
+  // Fairness: every wagon gets at least TRAIN.reveal.minBlackouts blackouts (windows) before the
+  // clock runs out; a oneAtATime wagon 2 per monster left.
   function fairBlackout() {
     const w = level()
-    const need = Math.max(0, (alive().some(showsInDark) ? 2 : 1) - S.blackouts)
+    const want = w.oneAtATime ? Math.max(TRAIN.reveal.minBlackouts, alive().length * 2) : TRAIN.reveal.minBlackouts
+    const need = Math.max(0, want - S.blackouts)
     if (!need) return
-    const cap = (S.time - 6 - need * w.blackout.len) / need
+    const cap = (S.time - 6 - need * (w.blackout.len + windowLen() + 1)) / need
     S.nextBlackout = Math.min(S.nextBlackout, Math.max(3, cap))
   }
   function pickKind() {
     if (S.wagon < 2) return 'cut'
-    // A dark-only monster still waiting for its blackouts gets a real one.
-    const needDark = alive().some((m) => showsInDark(m)) && S.blackouts < 2
     const r = Math.random()
-    if (needDark) return r < 0.55 ? 'cut' : 'roll'
     return r < 0.45 ? 'cut' : r < 0.8 ? 'roll' : 'brown'
-  }
-  // Episodes go to the monster that has shown itself least; the gap shrinks so each
-  // monster with episodes gets at least two before the clock runs out.
-  function fairTell() {
-    const w = level()
-    const owed = alive().reduce((n, m) => n + (m.hasTells ? Math.max(0, 2 - m.episodes) : 0), 0)
-    if (!owed) return
-    S.nextTell = Math.min(S.nextTell, Math.max(2, (S.time - 4) / owed))
   }
 
   function wrongShot() {
@@ -533,6 +596,7 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
     audio.stinger('hit')
     audio.musicCut(5)
     if (S.blackoutLeft > 0 || S.rolling) lightsBack()
+    if (!alive().length) endWindow(false)
     light.flicker = 1.7
     S.trauma = Math.max(S.trauma, 0.5)
     S.fovKick = 0.08
@@ -555,18 +619,17 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
   const coinBonus = () => (1 + store.upgradeLevel('coins') * TRAIN.coinBonusPerLevel) * diff().coins * (1 + R.friends * PARTY.friendCoinBonus) * store.rebirthBonus()
 
   // --- Flashlight (GEAR.flashlight; run/index.js sets ctx.torch while the beam is on) ------
-  // A monster held in the beam shows itself once per wagon: a tell, and its dark-only anomalies
-  // for a moment (monster.js reads `lit`).
-  function torchStep(dt, hold) {
+  // A monster held in the beam shows itself once per wagon, lights on or off: a reveal window of
+  // its own (GEAR.flashlight.hold s), no blackout needed.
+  function torchStep(dt) {
     const G = GEAR.flashlight
     for (const m of alive()) {
-      m.lit = Math.max(0, m.lit - dt)
       const inBeam = ctx.torch && m.dist < G.range && m.dot > G.cone
       m.beamT = inBeam ? m.beamT + dt : 0
       if (m.beamed || m.beamT < G.dwell) continue
       m.beamed = true
-      m.lit = G.hold
-      m.tell(hold)
+      m.show(G.hold)
+      m.caughtUntil = Math.max(m.caughtUntil ?? -1, S.clock + G.hold + TRAIN.caught.grace)
     }
   }
 
@@ -675,6 +738,7 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
 
   // --- Attack ---------------------------------------------------------------------------
   function startAttack(cause) {
+    endWindow(false)
     S.cause = cause
     audio.relay(false)
     audio.musicCut(6)
@@ -763,25 +827,14 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
         if (S.t > 2.4) {
           S.carded = false
           setPhase('hunt')
-          fairTell()
         }
         break
       }
       case 'hunt': {
         S.time -= dt
         hud.time(S.time)
-        const hold = w.tellHold + store.upgradeLevel('vision') * TRAIN.sharpEyesPerLevel
-        torchStep(dt, hold)
-        // Episodes: one at a time, to whoever has shown itself least.
-        S.nextTell -= dt
-        if (S.nextTell <= 0) {
-          S.nextTell = rand(w.tellEvery[0], w.tellEvery[1])
-          const tellers = alive().filter((a) => a.hasTells && !a.telling)
-          const least = Math.min(...tellers.map((a) => a.episodes))
-          const pool = tellers.filter((a) => a.episodes === least)
-          pool[Math.floor(Math.random() * pool.length)]?.tell(hold)
-          fairTell()
-        }
+        torchStep(dt)
+        windowStep(dt)
         // The blackout director.
         if (S.rolling) {
           // Panels die one by one down the car, each with a relay clunk.
@@ -806,7 +859,7 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
         } else if (S.blackoutLeft > 0) {
           S.blackoutLeft -= dt
           if (S.blackoutLeft <= 0) {
-            lightsBack()
+            lightsBack(true)
             S.nextBlackout = rand(w.blackout.gap[0], w.blackout.gap[1])
             fairBlackout()
           }
@@ -818,10 +871,11 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
             light.flicker = 0.7
           }
           if (S.nextBlackout <= 0) {
-            if (S.t < TRAIN.blackoutGrace || S.clock - S.killAt < 3) S.nextBlackout = 1.5 // not right at the start, nor on top of a kill
+            // Not right at the start, nor on top of a kill, nor while a window is still on.
+            if (S.t < TRAIN.blackoutGrace || S.clock - S.killAt < 3 || S.win) S.nextBlackout = 1.5
             else {
               blackout(w.blackout.len + rand(-0.2, 0.4), 0.32, pickKind())
-              if (R.tutorial && !S.saidDark && S.wagon >= 1) {
+              if (R.tutorial && !S.saidDark) {
                 S.saidDark = true
                 say(TUTORIAL.blackout)
               }
@@ -829,11 +883,11 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
             }
           }
         }
-        // Last chance: near the end every hidden monster shows itself once more.
+        // Last chance: near the end, one more blackout (and so one more window), unless one is
+        // already on its way.
         if (!S.lastChance && S.time < TRAIN.lastChance) {
           S.lastChance = true
-          alive().filter((a) => a.hasTells).forEach((a, i) => setTimeout(() => S.phase === 'hunt' && a.tell(hold), 400 + i * 1500))
-          if (alive().some(showsInDark) && S.blackoutLeft <= 0 && !S.rolling) setTimeout(() => S.phase === 'hunt' && blackout(w.blackout.len + 0.6, 0.32, 'cut'), 2200)
+          if (S.blackoutLeft <= 0 && !S.rolling && !S.win) S.nextBlackout = Math.min(S.nextBlackout, 1.2)
         }
         if (R.tutorial) {
           // The Conductor helps a player who is stuck: a hint about this car's monster.
@@ -1181,7 +1235,8 @@ export function createGame({ wagon, passengers, fx, hud, camera, player, postfx,
       out: () => startAttack('out'),
       win: () => win(),
       reveal: () => alive()[0] && startReveal(alive()[0]),
-      tell: (hold = 3) => alive()[0]?.tell(hold),
+      show: (len = 3) => alive()[0]?.show(len),
+      window: () => openWindow(), // a reveal window now, as if the lights just came back
       blackout: (len = 3, kind = 'cut') => blackout(len, 0.32, kind),
       // Re-dress this wagon with given anomalies, e.g. dress([['hands', 'eyes']]).
       dress(sets) {

@@ -134,6 +134,23 @@ export function createRunHud(actions) {
   const flashEl = el('div', 'run-flash')
   const lightBtn = touch.querySelector('.light')
   root.append(layers, top, dot, reload, keys, touch, card, bank, spec, scanBox, cond, lastLife, stopEl, flashEl)
+
+  // Narrow / touch: the Station Stop panel sits under the timer stack (timer, wagon, hearts, pot),
+  // measured, so it never covers the pot or the hearts whatever is showing. Wide screens: CSS.
+  function placeStop() {
+    if (!stopEl.classList.contains('on')) return
+    if (!document.body.classList.contains('touch-ui') && window.innerWidth >= 900) {
+      stopEl.style.top = ''
+      return
+    }
+    let bottom = 0
+    for (const e of [timer, wagonNo, hearts, potEl]) {
+      const r = e.getBoundingClientRect()
+      if (r.height > 0) bottom = Math.max(bottom, r.bottom)
+    }
+    if (bottom > 0) stopEl.style.top = `${Math.round(bottom + 10)}px`
+  }
+  window.addEventListener('resize', () => requestAnimationFrame(placeStop))
   paintKeys(false, 0)
   document.body.appendChild(root)
 
@@ -246,6 +263,7 @@ export function createRunHud(actions) {
     pot(n) {
       potEl.classList.toggle('on', n > 0)
       potEl.querySelector('b').textContent = n.toLocaleString()
+      placeStop()
     },
     // Station stop: pot = Coins to cash out, next = what the next wagon would add; null hides it.
     stop(pot, next = 0) {
@@ -253,6 +271,7 @@ export function createRunHud(actions) {
       if (pot == null) return
       stopEl.querySelector('.run-stop-pot b').textContent = pot.toLocaleString()
       stopEl.querySelector('.run-stop-note span').textContent = `+${next.toLocaleString()}`
+      placeStop()
     },
     // k 0..1 while the scanner reads someone; < 0 hides the brackets.
     scanning(k) {

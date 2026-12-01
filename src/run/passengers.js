@@ -271,7 +271,7 @@ export function createPassengers(wagonRoot, wagon, onSound, onMonster) {
   const kneeCollider = (seat) => addFixed(RAPIER.ColliderDesc.cuboid(0.16, 0.35, 0.36), { x: O.x + seat.side * 1.32, y: 0.35, z: O.z + seat.z })
   const seatFree = (s) => !occupied.has(s) && ![...occupied].some((c) => c.side === s.side && Math.abs(c.z - s.z) < 1.3)
 
-  // spec: { riders, monsters: [[anomaly ids], ...], decoys, shy }. Seats `riders`
+  // spec: { riders, monsters: [[anomaly ids], ...], decoys }. Seats `riders`
   // people (no two neighbours unless the car is crowded) plus one standing by a door; the first
   // monsters.length of them (on seats away from the boarding door) are monsters.
   // Deterministic for a seed. Returns the monsters.
@@ -302,7 +302,7 @@ export function createPassengers(wagonRoot, wagon, onSound, onMonster) {
     chosen.forEach((seat, i) => {
       const pose = POSE_POOL[Math.floor(rnd() * POSE_POOL.length)]
       const ids = monsterSeats.get(i)
-      const f = buildFigure(rnd, pose, false, { monster: !!ids, folded: ids?.includes('folded') })
+      const f = buildFigure(rnd, pose, false, { monster: !!ids })
       f.root.position.set(seat.x, 0, seat.z)
       f.root.rotation.y = seat.side < 0 ? Math.PI / 2 : -Math.PI / 2
       wagonRoot.add(f.root)
@@ -314,7 +314,7 @@ export function createPassengers(wagonRoot, wagon, onSound, onMonster) {
       occupied.add(seat)
       f.life = life
       if (ids) {
-        life.monster = createMonster(f, rnd, onMonster, ids, { shy: spec.shy })
+        life.monster = createMonster(f, rnd, onMonster, ids)
         monsters.push(life.monster)
       } else if (decoyAt.has(i)) life.decoy = DECOYS[Math.floor(rnd() * DECOYS.length)]
       list.push(life)
@@ -377,6 +377,11 @@ export function createPassengers(wagonRoot, wagon, onSound, onMonster) {
     populate,
     clear,
     moveCloser,
+    // The lights just came back: decoys do their harmless thing within the reveal window too, so
+    // "whoever moved" is never the whole answer.
+    stir(within = 0.6) {
+      for (const p of list) if (p.decoy && p.quirk <= 0) p.quirkT = Math.random() * within
+    },
     // The rider whose figure contains this object (or null).
     owner(o) {
       for (const p of list) for (let q = o; q; q = q.parent) if (q === p.f.root) return p

@@ -897,7 +897,7 @@ export function createRun({ renderer, camera, preset, player, teleport, hud, pos
       fx.setQuality(next.particles)
     },
     // Dev: for screenshots/tuning.
-    debug: { wagon, passengers, vm, state, lampLights, top, fx, red, spill, dressing, get game() {
+    debug: { hud: runHud, wagon, passengers, vm, state, lampLights, top, fx, red, spill, dressing, get game() {
       return game
     } },
   }
