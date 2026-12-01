@@ -11,6 +11,7 @@ const vertex = /* glsl */ `
   attribute vec4 seed;
   uniform float uTime, uLife, uSize, uScale, uSway, uStart, uLoop;
   uniform vec3 uOrigin, uBox, uVel, uVelSpread, uGravity;
+  uniform float uOpacity, uTwinkle;
   varying float vAlpha;
   varying float vTwinkle;
   void main() {
@@ -28,6 +29,15 @@ const vertex = /* glsl */ `
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     gl_Position = projectionMatrix * mv;
     gl_PointSize = uSize * (0.6 + 0.8 * seed.y) * uScale / max(-mv.z, 0.5);
+    // A particle whose every pixel the fragment shader would discard (dead, not born yet, faded
+    // at the lens: alpha x opacity x twinkle under its 0.003 cut, texture alpha <= 1) is moved
+    // out of view instead of rasterising a whole sprite of discards. The cut is a hair stricter
+    // than the fragment's, so nothing that would draw is dropped; it comes after the normal
+    // path so live particles compute exactly as before: pixel-identical.
+    if (vAlpha * uOpacity * mix(1.0, vTwinkle, uTwinkle) < 0.0029) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0); // outside the clip volume
+      gl_PointSize = 0.0;
+    }
   }`
 const fragment = /* glsl */ `
   uniform sampler2D uMap;
@@ -83,7 +93,18 @@ export function emitter(count, o) {
   const pts = new Points(geo, mat)
   pts.frustumCulled = false // positions live in the shader
   pts.renderOrder = 4
+  pts.userData.on = true // quality switch (setQuality); tickEmitter owns .visible
+  if (o.burst) pts.visible = false // idle until fired
   return pts
+}
+
+// Every frame: advance the emitter's clock, and draw a burst emitter only while a burst plays.
+// Idle, every particle of a burst is past its life (alpha 0), so skipping the draw call changes
+// nothing on screen. A burst lasts at most uLife (+ 0.12 s seed delay) after uStart.
+export function tickEmitter(p, time) {
+  const u = p.material.uniforms
+  u.uTime.value = time
+  p.visible = p.userData.on && (u.uLoop.value > 0.5 || time - u.uStart.value <= u.uLife.value + 0.15)
 }
 
 // quality: preset.particles (0..1) scales every count.
@@ -120,7 +141,8 @@ export function createFx(scene, lobby, quality = 1) {
   return {
     setQuality(next) {
       quality = next // counts are fixed at build; the dust is simply thinned via opacity
-      for (const p of all) p.visible = next > 0.2 || p === coinBurst
+      for (const p of all) p.userData.on = next > 0.2 || p === coinBurst
+      for (const p of all) tickEmitter(p, time)
     },
     resize(height, fov) {
       const scale = (height * 0.5) / Math.tan((fov * Math.PI) / 360)
@@ -136,7 +158,7 @@ export function createFx(scene, lobby, quality = 1) {
     },
     update(dt) {
       time += dt
-      for (const p of all) p.material.uniforms.uTime.value = time
+      for (const p of all) tickEmitter(p, time)
     },
   }
 }

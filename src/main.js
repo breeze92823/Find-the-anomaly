@@ -1,4 +1,5 @@
 import { ACESFilmicToneMapping, Clock, Group, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, WebGLRenderer } from 'three'
+import { createLightCuller } from './lightcull.js' // first: patches the light shader chunk before any material compiles
 import { createAdaptiveQuality } from './perf.js'
 import { AD_REWARD, CAMERA, ECONOMY, graphicsPreset, PHYSICS, RENDER, SPAWN, SPAWN_FACING } from './config.js'
 import * as bloxity from './bloxity.js'
@@ -71,6 +72,7 @@ const camera = new PerspectiveCamera(CAMERA.fov, 1, CAMERA.near, CAMERA.far)
 postfx = createPostFx(renderer, scene, camera)
 postfx.configure(preset)
 const quality = createAdaptiveQuality({ renderer, postfx, setNeonBloom })
+const lightCuller = createLightCuller()
 
 function resize() {
   renderer.setSize(window.innerWidth, window.innerHeight)
@@ -392,7 +394,9 @@ renderer.setAnimationLoop(() => {
   }
   remotes.update(dt) // the other real players (lobby: everyone; run: own party on this wagon)
   quality.beforeRender()
+  lightCuller.before(activeScene, camera)
   postfx.render()
+  lightCuller.after()
   if (!shownLoading && !adPaused && !document.hidden) quality.update(dt)
 
   // Loading ends once the scene has drawn and the avatar has had its chance (max ~5 s).

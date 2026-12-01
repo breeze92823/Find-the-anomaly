@@ -5,7 +5,7 @@
 // burns away into (round-robin burst emitters so bursts overlap).
 // Particles are the lobby's GPU emitters (one draw call each, no CPU per frame).
 import { AdditiveBlending, Mesh, MeshBasicMaterial, PlaneGeometry, Sprite, SpriteMaterial, Vector3 } from 'three'
-import { emitter, fxTextures } from '../lobby/fx.js'
+import { emitter, fxTextures, tickEmitter } from '../lobby/fx.js'
 import { WAGON } from '../config.js'
 import { paintHole, paintPing, tex } from './paint.js'
 
@@ -79,7 +79,8 @@ export function createRunFx(root, length, quality = 1) {
       for (const p of all) p.material.uniforms.uScale.value = scale
     },
     setQuality(next) {
-      all[1].visible = next > 0.4
+      all[1].userData.on = next > 0.4
+      tickEmitter(all[1], time)
     },
     sparks: (p) => fire(sparks, p),
     ichor: (p) => fire(ichor, p),
@@ -115,7 +116,7 @@ export function createRunFx(root, length, quality = 1) {
     },
     update(dt) {
       time += dt
-      for (const p of all) p.material.uniforms.uTime.value = time
+      for (const p of all) tickEmitter(p, time) // idle bursts are not drawn
       if (pingT > 0) {
         pingT -= dt
         ping.material.opacity = Math.min(1, pingT)
