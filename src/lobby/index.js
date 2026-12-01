@@ -1,19 +1,21 @@
 // The lobby at runtime: indoor lighting, the interaction zones (shop, Conductor,
-// quests, chest) and platform bays (party countdown), the train that comes and
+// quests, chest) and platform bays (parties, run by party.js from the server's room state:
+// signs, counters, pads and the departure countdown), the train that comes and
 // goes behind the glass, and every small idle animation (markers, ferns, lamps,
 // light shafts, bay doors). Also turns player motion into footsteps, jumps and
 // landings for audio, particles and quests.
 import { Color, DirectionalLight, Fog, HemisphereLight, PMREMGenerator } from 'three'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
-import { AUDIO, LOBBY, SPAWN, SPAWN_FACING, TRAIN } from '../config.js'
+import { AUDIO, DIFFICULTY, LOBBY } from '../config.js'
 import * as audio from '../audio.js'
 import * as store from '../store.js'
-import { buildLobby, setCounter, sway } from './build.js'
+import { buildLobby, setCounter, setDepart, setSign, sway } from './build.js'
 import { createFx } from './fx.js'
 
 const ZONE_TEXT = { shop: 'Open Shop', conductor: 'Talk to The Conductor', quests: 'Daily Quests', chest: 'Open Free Chest' }
 
-export function createLobby({ scene, renderer, preset, hud, player, teleport, onBoard }) {
+// party: the bays' controller (party.js); partyUi: the Leave button (partyui.js).
+export function createLobby({ scene, renderer, preset, hud, player, party, partyUi }) {
   const L = LOBBY.light
   scene.background = new Color(LOBBY.fog.color)
   scene.fog = new Fog(LOBBY.fog.color, LOBBY.fog.near, LOBBY.fog.far)
@@ -45,43 +47,94 @@ export function createLobby({ scene, renderer, preset, hud, player, teleport, on
     return () => hud.open(id)
   }
   // --- Party (platform bays) -------------------------------------------------------
-  let bay = null // the bay the player stands in
-  let countdown = 0
-  let lastSecond = -1
-  let departing = 0 // > 0 while fading out to "board"
-  // Where the run starts: wagon 1, or the checkpoint once the player has reached it.
-  let startAt = 1
-  const checkpointOpen = () => (store.save.stats.reached || 0) >= TRAIN.checkpoint
-  function toggleStart() {
-    if (!bay || departing > 0 || !checkpointOpen()) return
-    startAt = startAt === 1 ? TRAIN.checkpoint : 1
-    audio.click()
-    lastSecond = -1 // redraw the banner
+  // The bays only report where the player stands (party.stand); what each bay shows comes from
+  // party.bay(i): the server's state, so everyone in the room sees the same parties.
+  const PAD = { empty: '#ff9a2a', deciding: '#e8e2d4', open: '#2fd06a', mine: '#3fc8ff', full: '#ff3b30' }
+  const SIGN = {
+    empty: { edge: '#ffbf2a', subColor: '#ffcf5a' },
+    deciding: { edge: '#d8d2c4', subColor: '#bdb6aa' },
+    open: { edge: '#3fd96b', subColor: '#f7f1e4' },
+    mine: { edge: '#3fc8ff', subColor: '#f7f1e4' },
+    full: { edge: '#ff4a3d', subColor: '#ff8a7a' },
   }
-  const startChoice = () =>
-    checkpointOpen()
-      ? { label: startAt === 1 ? 'Start: Wagon 1' : `Start: Wagon ${TRAIN.checkpoint} (checkpoint)`, hint: 'T / tap to change', onToggle: toggleStart }
-      : null
+  const upper = (s) => String(s || 'PLAYER').toUpperCase()
+  const partyName = (b) => `${upper(b.leaderName)}'S PARTY`
+  const modeName = (b) => (b.endless ? 'ENDLESS' : upper(DIFFICULTY[b.difficulty]?.name ?? b.difficulty))
+  let bannerKey = ''
+  let lastTick = -1
+  const departing = { t: 0 } // > 0 while fading out to "board"
 
-  function leaveBay() {
-    if (!bay) return
-    setCounter(lobby.counters[bay.n - 1], `0/${LOBBY.partySize}`)
-    bay = null
+  // What a bay looks like right now: 'empty' | 'deciding' | 'open' | 'mine' | 'full'.
+  function lookOf(i, b) {
+    if (b.phase === 'empty') return 'empty'
+    if (b.phase === 'deciding') return 'deciding'
+    if (party.isMine(i)) return 'mine'
+    return b.count >= b.size || b.friendsOnly ? 'full' : 'open'
+  }
+
+  function updateBays() {
+    const t = party.now()
+    lobby.bays.forEach((bay, i) => {
+      const b = party.bay(i)
+      const look = lookOf(i, b)
+      bay.look = look
+      if (b.phase === 'empty') setSign(bay, { title: `PLATFORM ${bay.n}`, sub: 'STEP IN TO START A PARTY', ...SIGN.empty })
+      else if (b.phase === 'deciding') setSign(bay, { title: partyName(b), sub: 'DECIDING...', ...SIGN.deciding })
+      else {
+        const state = b.count >= b.size ? 'FULL' : b.friendsOnly ? 'FRIENDS ONLY' : 'OPEN'
+        setSign(bay, { title: partyName(b), sub: `${modeName(b)} · ${b.count}/${b.size} ${b.size === 1 ? 'PLAYER' : 'PLAYERS'} · ${state}`, ...SIGN[look] })
+      }
+      setCounter(lobby.counters[i], b.phase === 'empty' ? `0/${LOBBY.partySize}` : `${b.count}/${b.phase === 'deciding' ? LOBBY.partySize : b.size}`)
+      const left = b.phase === 'open' ? Math.max(0, Math.ceil((b.departAt - t) / 1000)) : 0
+      setDepart(bay, b.phase === 'open' ? `DEPARTS IN ${left}` : '')
+      if (bay.padLook !== look) {
+        bay.padLook = look
+        bay.pad.material.color.set(PAD[look]).multiplyScalar(1.8)
+        bay.light.color.set(PAD[look])
+        for (const sh of bay.shafts) sh.material.color.set(PAD[look]).multiplyScalar(1.6)
+      }
+    })
+
+    // The banner + Leave button for the player's own bay.
+    const i = party.joined
+    if (i < 0 || departing.t > 0) {
+      if (bannerKey) {
+        bannerKey = ''
+        hud.party(false)
+        partyUi.leaveButton(null)
+      }
+      return
+    }
+    const b = party.bay(i)
+    let head = ''
+    let sub = ''
+    if (b.phase === 'deciding') {
+      head = `Platform ${i + 1} · set up your party`
+      sub = 'Pick a size and difficulty, then Create Party'
+    } else if (b.phase === 'open') {
+      const left = Math.max(0, Math.ceil((b.departAt - t) / 1000))
+      head = `${b.leaderName || 'Your'}'s Party · ${b.endless ? 'Endless' : DIFFICULTY[b.difficulty]?.name ?? ''} · departs in ${left}`
+      sub = b.count >= b.size ? `Party full (${b.count}/${b.size}) · get ready` : `Waiting for players (${b.count}/${b.size}) · step out or Leave`
+      if (left <= 5 && left > 0 && left !== lastTick) audio.tick(left === 1)
+      lastTick = left
+    }
+    const key = `${head}|${sub}`
+    if (key === bannerKey) return
+    bannerKey = key
+    hud.party(!!head, head, sub, null)
+    partyUi.leaveButton(() => party.leave())
+  }
+
+  // party.js says the bay left: doors, fade, then main.js switches to the run (onBoarded()).
+  function depart(bayIndex, onBoarded) {
+    const b = lobby.bays[bayIndex] ?? lobby.bays[0]
+    departing.t = 1.6
     hud.party(false)
-  }
-
-  function board(b) {
-    countdown = Infinity // once per countdown
-    departing = 1.6
+    partyUi.leaveButton(null)
+    bannerKey = ''
     audio.doors(b.x / 40)
     hud.fade(true)
-    setTimeout(() => {
-      leaveBay()
-      if (onBoard) return onBoard(b, checkpointOpen() ? startAt : 1)
-      teleport(SPAWN.x, SPAWN.y, SPAWN.z, SPAWN_FACING)
-      hud.toast('Runs are on their way: the train is still being built!')
-      hud.fade(false)
-    }, 1300)
+    setTimeout(onBoarded, 1300)
   }
 
   // --- Train behind the platform glass ---------------------------------------------
@@ -167,6 +220,7 @@ export function createLobby({ scene, renderer, preset, hud, player, teleport, on
     wasGrounded = player.grounded
   }
 
+  let standing = -1
   let time = 0
   return {
     fx,
@@ -202,35 +256,24 @@ export function createLobby({ scene, renderer, preset, hud, player, teleport, on
       }
 
       // Platform bays.
-      let here = null
-      for (const b of lobby.bays) if (Math.abs(p.x - b.x) < b.halfW && Math.abs(p.z - b.z) < b.halfD) here = b
-      if (here !== bay && departing <= 0) {
-        leaveBay()
-        if (here) {
-          bay = here
-          countdown = LOBBY.partyCountdown
-          lastSecond = -1
+      let here = -1
+      if (departing.t <= 0) for (const [i, b] of lobby.bays.entries()) if (Math.abs(p.x - b.x) < b.halfW && Math.abs(p.z - b.z) < b.halfD) here = i
+      if (here !== standing && departing.t <= 0) {
+        standing = here
+        if (here >= 0) {
           audio.zone()
-          store.visitPlatform(here.n)
-          setCounter(lobby.counters[here.n - 1], `1/${LOBBY.partySize}`)
+          store.visitPlatform(here + 1)
         }
       }
-      if (bay && departing <= 0) {
-        countdown -= dt
-        const s = Math.ceil(countdown)
-        if (s !== lastSecond) {
-          lastSecond = s
-          hud.party(true, `Platform ${bay.n} · departing in ${Math.max(0, s)}`, `Waiting for players (1/${LOBBY.partySize}) · step out to leave`, startChoice())
-          if (s <= 5 && s > 0) audio.tick(s === 1)
-        }
-        if (countdown <= 0) board(bay)
-      }
-      if (departing > 0) departing -= dt
+      party.stand(departing.t > 0 ? -1 : standing)
+      party.update()
+      updateBays()
+      if (departing.t > 0) departing.t -= dt
 
       // Bays: pads brighten and doors slide open for whoever stands in them.
       for (const b of lobby.bays) {
-        const active = b === bay
-        const target = active ? 1 : 0
+        // Doors open on any bay with a party in it.
+        const target = b.look && b.look !== 'empty' ? 1 : 0
         b.open = (b.open ?? 0) + (target - (b.open ?? 0)) * Math.min(1, dt * 3)
         for (const d of b.doors) d.g.position.x = d.home + d.side * b.open * 1.8
         const pulse = 0.5 + 0.5 * Math.sin(time * 1.6 + b.n)
@@ -263,6 +306,12 @@ export function createLobby({ scene, renderer, preset, hud, player, teleport, on
     interact() {
       if (inZone) hud.open(inZone.id)
     },
-    toggleStart,
+    depart,
+    // Back from a run: stand nowhere until the player walks into a bay again.
+    landed() {
+      standing = -1
+      departing.t = 0
+    },
+    toggleStart() {}, // the checkpoint start is a setting in the Create Party window now
   }
 }

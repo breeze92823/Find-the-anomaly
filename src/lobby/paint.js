@@ -169,25 +169,55 @@ export function paintSpawnPad(size = 512) {
   return c
 }
 
-// Platform sign: black plate, yellow border, two lines.
-export function paintPlatformSign(n) {
-  const c = cv(512, 192)
+// Platform sign: black plate, coloured border, a title and a status line. Repainted live from the
+// party state (lobby/index.js): "PLATFORM 3 / STEP IN TO START A PARTY", "JAYE'S PARTY /
+// DECIDING...", "JAYE'S PARTY / HARD · 2/4 PLAYERS · OPEN". Text shrinks to fit.
+export function paintPlatformSign(n, c = cv(512, 192), { title = `PLATFORM ${n}`, sub = 'STEP IN TO START A PARTY', edge = '#ffbf2a', subColor = '#ffcf5a' } = {}) {
+  c.width = 512
+  c.height = 192
   const ctx = c.getContext('2d')
+  ctx.clearRect(0, 0, 512, 192)
   ctx.fillStyle = '#0d0b0a'
   roundRect(ctx, 4, 4, 504, 184, 18)
   ctx.fill()
-  ctx.strokeStyle = '#ffbf2a'
+  ctx.strokeStyle = edge
   ctx.lineWidth = 7
   roundRect(ctx, 10, 10, 492, 172, 14)
   ctx.stroke()
-  ctx.fillStyle = '#f5efe2'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.font = `700 64px ${COND}`
-  ctx.fillText(`PLATFORM ${n}`, 256, 76)
-  ctx.font = `600 32px ${COND}`
-  ctx.fillStyle = '#ffcf5a'
-  ctx.fillText('STEP IN TO START A PARTY', 256, 136)
+  const fit = (text, weight, size, max) => {
+    let px = size
+    do ctx.font = `${weight} ${px--}px ${COND}`
+    while (ctx.measureText(text).width > max && px > 14)
+  }
+  ctx.fillStyle = '#f5efe2'
+  fit(title, 700, 64, 460)
+  ctx.fillText(title, 256, 76)
+  ctx.fillStyle = subColor
+  fit(sub, 600, 32, 460)
+  ctx.fillText(sub, 256, 136)
+  return c
+}
+
+// The red "DEPARTS IN 12" badge over a bay's sign.
+export function paintDepart(c, text) {
+  c.width = 512
+  c.height = 128
+  const ctx = c.getContext('2d')
+  ctx.clearRect(0, 0, 512, 128)
+  ctx.fillStyle = '#c8241c'
+  roundRect(ctx, 6, 10, 500, 108, 22)
+  ctx.fill()
+  ctx.strokeStyle = '#ff8a7a'
+  ctx.lineWidth = 5
+  roundRect(ctx, 12, 16, 488, 96, 18)
+  ctx.stroke()
+  ctx.fillStyle = '#fff3e8'
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+  ctx.font = `700 66px ${COND}`
+  ctx.fillText(text, 256, 66)
   return c
 }
 

@@ -185,7 +185,7 @@ async function connect() {
     updateRoom(reported)
     partyJoined(reported) // a Boxity party launch: every member reports the room they landed in
   } catch (err) {
-    console.info(`[net] could not reach the server (retrying in ${retryIn}s); playing on the browser save`, err?.message ?? err)
+    console.info(`[net] could not reach the server (retrying in ${retryIn}s); playing without saving`, err?.message ?? err)
     setTimeout(connect, retryIn * 1000)
     retryIn = Math.min(retryIn * 2, NET.retryMax)
   } finally {

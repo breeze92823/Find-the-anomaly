@@ -42,6 +42,7 @@ import {
   paintMarker,
   paintMenuBoard,
   paintPlatformSign,
+  paintDepart,
   paintQuestsSign,
   paintRise,
   paintShopSign,
@@ -325,9 +326,24 @@ function platforms(root, counters, bays) {
     put(root, new BoxGeometry(bayW - 0.5, 0.05, 0.12), M.neon, x, 0.03, wallZ - 0.02, false)
 
     // Sign above the bay and the player counter above it.
-    const sign = new Mesh(new PlaneGeometry(4.4, 1.65), unlit(tex(paintPlatformSign(i + 1))))
+    // Both live canvases: lobby/index.js repaints them from the party state (setSign / setDepart).
+    const signCanvas = paintPlatformSign(i + 1)
+    const signTex = new CanvasTexture(signCanvas)
+    signTex.colorSpace = SRGBColorSpace
+    signTex.anisotropy = 4
+    const sign = new Mesh(new PlaneGeometry(4.4, 1.65), unlit(signTex))
+    sign.userData.live = true
     sign.position.set(x, doorH + 1.2, wallZ + 0.04)
     root.add(sign)
+    const departCanvas = paintDepart(document.createElement('canvas'), '')
+    const departTex = new CanvasTexture(departCanvas)
+    departTex.colorSpace = SRGBColorSpace
+    const depart = new Mesh(new PlaneGeometry(2.6, 0.65), unlit(departTex, { transparent: true }))
+    depart.userData.live = true
+    depart.position.set(x, doorH + 2.08, wallZ + 0.09)
+    depart.renderOrder = 4
+    depart.visible = false
+    root.add(depart)
     const countCanvas = paintCounter(document.createElement('canvas'), `0/${LOBBY.partySize}`)
     const countTex = new CanvasTexture(countCanvas)
     countTex.colorSpace = SRGBColorSpace
@@ -360,7 +376,11 @@ function platforms(root, counters, bays) {
     const light = new PointLight(LOBBY.light.platformGlow, LOBBY.light.platformIntensity, LOBBY.light.platformDistance, 2)
     light.position.set(x, 1.6, zoneZ)
     root.add(light)
-    bays.push({ x, z: zoneZ, halfW: bayW / 2 - 0.3, halfD: 2.3, pad, shafts, light, doors, n: i + 1 })
+    bays.push({
+      x, z: zoneZ, halfW: bayW / 2 - 0.3, halfD: 2.3, pad, shafts, light, doors, n: i + 1,
+      sign: { canvas: signCanvas, tex: signTex, last: '' },
+      depart: { mesh: depart, canvas: departCanvas, tex: departTex, last: '' },
+    })
   })
 
   // "/// PLATFORM ///" banner across the middle of the wall.
@@ -851,6 +871,23 @@ function bakeStatic(root, moving) {
     m.receiveShadow = receive
     root.add(m)
   }
+}
+
+// Repaints a bay's sign: { title, sub, edge, subColor } (paintPlatformSign), only when it changed.
+export function setSign(bay, look) {
+  const key = `${look.title}|${look.sub}|${look.edge}|${look.subColor}`
+  if (bay.sign.last === key) return
+  bay.sign.last = key
+  paintPlatformSign(bay.n, bay.sign.canvas, look)
+  bay.sign.tex.needsUpdate = true
+}
+// The "DEPARTS IN n" badge ('' hides it).
+export function setDepart(bay, text) {
+  bay.depart.mesh.visible = !!text
+  if (!text || bay.depart.last === text) return
+  bay.depart.last = text
+  paintDepart(bay.depart.canvas, text)
+  bay.depart.tex.needsUpdate = true
 }
 
 export function setCounter(counter, text) {

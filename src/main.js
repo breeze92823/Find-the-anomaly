@@ -12,7 +12,10 @@ import { createLobby } from './lobby/index.js'
 import { createHud } from './hud.js'
 import * as audio from './audio.js'
 import * as store from './store.js'
-import { initNet } from './net.js'
+import { initNet, netSend, onRoom } from './net.js'
+import { createParty } from './party.js'
+import { createPartyUi } from './partyui.js'
+import { createRemotes } from './remotes.js'
 import { createPostFx } from './postfx.js'
 import { setNeonBloom } from './propkit.js'
 import { buildDefaultCharacter, loadBaseCharacter } from './avatar/character.js'
@@ -109,6 +112,8 @@ function useScene(next) {
   activeScene = next
   postfx.setScene(next)
 }
+let remotes = null
+let party = null
 run = createRun({
   renderer,
   camera,
@@ -118,19 +123,36 @@ run = createRun({
   hud,
   postfx,
   setSpeeds,
+  // Team play: the server learns which wagon we are on (only teammates on it are drawn) and
+  // relays our kills to the party (the same seed dresses the same monsters in their cars).
+  team: {
+    onWagon: (i) => netSend('runState', { wagon: i }),
+    onKill: (wagonIndex, index) => netSend('team', { type: 'kill', wagon: wagonIndex, index }),
+  },
   onExit: () => {
     useScene(scene)
     renderer.toneMappingExposure = lobbyExposure
     teleportTo(SPAWN.x, SPAWN.y, SPAWN.z, SPAWN_FACING)
+    remotes?.setParty('')
+    party?.landed()
+    lobby?.landed()
   },
 })
-function boardTrain(bay, startAt = 1) {
+onRoom((room) => room?.onMessage('team', (m) => m?.type === 'kill' && run.teamKill(m.wagon, m.index, m.from)))
+
+// opts (party.js `board`): { bay, partyId, seed, difficulty, endless, startAt, size, friends, members }.
+function boardTrain(opts = {}) {
   lobbyExposure = renderer.toneMappingExposure
   useScene(run.scene)
-  run.enter({ startAt })
+  remotes?.setParty(opts.partyId ?? '')
+  run.enter({ startAt: opts.startAt ?? 1, difficulty: opts.difficulty, endless: opts.endless, seed: opts.seed, size: opts.size, friends: opts.friends })
+  if ((opts.members?.length ?? 0) > 1) setTimeout(() => hud.toast(`Riding with ${opts.members.filter((n) => n !== bloxity.displayName?.()).join(', ')}`), 2600)
   setTimeout(() => hud.fade(false), 250)
 }
-lobby = createLobby({ scene, renderer, preset, hud, player, teleport: teleportTo, onBoard: boardTrain })
+const partyUi = createPartyUi()
+party = createParty({ hud, ui: partyUi, onBoard: (opts) => lobby.depart(opts.bay, () => boardTrain(opts)) })
+lobby = createLobby({ scene, renderer, preset, hud, player, party, partyUi })
+remotes = createRemotes({ lobbyScene: scene, runScene: run.scene, player, run })
 resize()
 initNet({
   setLeaderboard: (data) => lobby.setBoards(data),
@@ -225,6 +247,7 @@ renderer.setAnimationLoop(() => {
   updateCamera(camera, dt)
   if (run.active) run.update(dt)
   else lobby.update(dt, camera)
+  remotes.update(dt) // the other real players (lobby: everyone; run: own party on this wagon)
   postfx.render()
 
   // Loading ends once the scene has drawn and the avatar has had its chance (max ~5 s).
@@ -241,5 +264,5 @@ window.addEventListener('beforeunload', bloxity.teardown)
 
 // Dev-only console hook, e.g. __game.teleport(-24, 0, 6, Math.PI / 2)
 if (import.meta.env.DEV) {
-  window.__game = { player, scene, renderer, camera, postfx, bodies: bodyCount, toggleMode, teleport: teleportTo, hud, store, lobby, run, board: boardTrain, setLook }
+  window.__game = { player, scene, renderer, camera, postfx, bodies: bodyCount, toggleMode, teleport: teleportTo, hud, store, lobby, run, board: boardTrain, setLook, party, partyUi, remotes }
 }
